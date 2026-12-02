@@ -36,7 +36,7 @@
     const atrasadas = c.ativas.filter(o => W.prazoInfo(db, o, h).sit === 'atrasado');
     const preparando = c.ativas.filter(o => o.status === 'preparacao_embarque' && !(W.freteDe && W.freteDe(db, W.alvoDe(db, o))));
     const F = {
-      caixaHoje: () => { const x = W.caixaHoje(db, 'todas', h); return { v: x.temExtrato ? k$(x.total) : '—', d: x.temExtrato ? 'extratos ' + x.contas.map(y => W.dataBR(y.data).slice(0, 5)).filter((v, i, a) => a.indexOf(v) === i).join(', ') + (x.distorcido ? ' · pode estar distorcido' : '') : 'sem extrato', ir: 'financeiro|caixa' }; },
+      caixaHoje: () => { const x = W.caixaHoje(db, 'todas', h); return { v: x.temExtrato ? k$(x.total) : '—', d: x.temExtrato ? W.composicaoCaixa(x, k$) + ((x.diferencas || []).length ? ' · sistema × banco ' + x.diferencas.map(y => y.banco + ' ' + k$(y.dif)).join(', ') : '') + (x.distorcido ? ' · pode estar distorcido' : '') : 'sem extrato', ir: 'financeiro|caixa' }; },
       fimMes: () => { const x = c.cx(); return { v: k$(x.fimMes), d: `${k$(x.caixa.total)} + ${k$(x.receber)} − ${k$(x.pagarOps + x.pagarFixas)}`, cor: x.abaixoMinimo ? 'var(--crit)' : 'var(--ok)', ir: 'financeiro|caixa' }; },
       lucroRealizar: () => { const x = c.cart(); return { v: k$(x.total.lucroRealizar), d: `${x.total.n} operação(ões) em andamento`, ir: 'financeiro|carteira' }; },
       fechadoMes: () => { const ids = W.fechadasNoMes(db, h.slice(0, 7)), rs = Object.fromEntries(W.resultadoPorOp(db, 'todas').map(r => [r.op, r])), luc = ids.reduce((a, id) => a + ((rs[id] || {}).resultado || 0), 0), meta = +(((db.hubPainel || {})._meta || {}).mensal || {})[h.slice(0, 7)] || 0;

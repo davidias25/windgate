@@ -168,24 +168,68 @@
   }
 
   /**
-   * Caixa hoje = soma do saldo do ÚLTIMO extrato de cada conta bancária, com a data de cada um.
-   * Nunca "recebido − pago" (conta vencida sem baixa não é dinheiro em caixa). Função única: Financeiro, Torre e ficha.
-   * Extrato sem conta cadastrada (contaId vazio) entra pela chave banco+conta.
+   * Caixa hoje, por conta bancária = saldo do ÚLTIMO extrato + lançamentos REALIZADOS depois da data dele
+   * (entradas − saídas, transferências incluídas), até hoje. Função única: Financeiro, Torre, painel e projeção.
+   * - Lançamento já conciliado com um movimento de extrato nunca entra de novo: ele já está no saldo do banco.
+   *   Extrato novo enviado = nova base; o que ele trouxe deixa de ser somado (sem contar duas vezes).
+   * - Conta do lançamento: contaId; senão a do extrato que o casou; senão a única conta da empresa (contaDoLanc).
+   * - Diferença sistema × banco: na data do extrato, saldo inicial dele + lançamentos da conta no período × saldo final.
+   * - Realizado com data futura (agendado) não entra no caixa de hoje: vai em `agendados`, para a projeção.
+   * Nunca "recebido − pago" (conta vencida sem baixa não é dinheiro em caixa).
+   * Extrato sem conta cadastrada (contaId vazio) entra pela chave banco+conta, só com o saldo do extrato.
    */
+  /** Composição do caixa em texto curto: "extrato 30/11 R$ 272,6 mil · − R$ 145,8 mil lançados depois (19)". */
+  function composicaoCaixa(cx, fmt) {
+    if (!cx || !cx.temExtrato) return '';
+    const f = fmt || W.fmtBRLk, datas = [...new Set(cx.contas.map(c => W.dataBR(c.data).slice(0, 5)))].join(', ');
+    return `extrato de ${datas} ${f(cx.totalExtratos)}` + (cx.nMovimentos ? ` ${cx.movimentos < 0 ? '−' : '+'} ${f(Math.abs(cx.movimentos))} em ${cx.nMovimentos} movimento(s) lançado(s) depois` : ' · nenhum movimento lançado depois');
+  }
   function caixaHoje(db, empresa, hoje) {
     const h = hoje || W.hojeISO();
-    const ext = ((db && db.hubExtratos) || []).filter(e => e && e.saldo != null && e.saldo !== '' && empOk(empresa, e.empresa));
+    const todos = ((db && db.hubExtratos) || []).filter(Boolean);
+    const ext = todos.filter(e => e.saldo != null && e.saldo !== '' && empOk(empresa, e.empresa));
     const chave = e => e.contaId || [e.empresa || 'WindGate', e.banco || '', e.contaNome || ''].join('|');
     const ultimo = {};
     ext.forEach(e => { const k = chave(e), a = ultimo[k]; if (!a || String(e.mes) > String(a.mes) || (e.mes === a.mes && String(e.em || '') > String(a.em || ''))) ultimo[k] = e; });
     const nomes = Object.fromEntries(contasAtivas(db).map(c => [c.id, c]));
     const fimDoMes = m => { const [y, mm] = String(m).split('-').map(Number); return y && mm ? new Date(Date.UTC(y, mm, 0)).toISOString().slice(0, 10) : ''; };
+    /* Lançamentos conciliados em qualquer extrato (direto ou em grupo) e a conta de cada um. */
+    const fin = ((db && db.fin) || []).filter(Boolean), porLanc = new Map(), contaGrupo = new Map();
+    todos.forEach(e => (e.transacoes || []).forEach(t => { if (!t) return; if (t.grupo) contaGrupo.set(t.grupo, e.contaId || ''); else if (t.lancId) porLanc.set(t.lancId, e.contaId || ''); }));
+    fin.forEach(l => { if (l.grupoConciliacao && contaGrupo.has(l.grupoConciliacao)) porLanc.set(l._id, contaGrupo.get(l.grupoConciliacao)); });
+    const realizados = fin.filter(l => W.realizado(l) && W.ehISO(dataBaixa(l)));
+    const sinal = l => (W.ehReceita(l) ? 1 : -1) * valorDe(l);
+    const agendados = [];
     const contas = Object.values(ultimo).map(e => {
-      const c = nomes[e.contaId] || {}, data = W.ehISO(String(e.ate || '').slice(0, 10)) ? String(e.ate).slice(0, 10) : (W.ehISO(String(e.em || '').slice(0, 10)) && String(e.em).slice(0, 7) === e.mes ? String(e.em).slice(0, 10) : fimDoMes(e.mes));
-      return { contaId: e.contaId || '', empresa: e.empresa || c.empresa || 'WindGate', banco: e.banco || c.banco || '', nome: e.contaNome || c.nome || '', mes: e.mes, data: data > h ? h : data, saldo: r2(e.saldo), extratoId: e._id || '' };
+      const c = nomes[e.contaId] || {}, dataExt = W.ehISO(String(e.ate || '').slice(0, 10)) ? String(e.ate).slice(0, 10) : (W.ehISO(String(e.em || '').slice(0, 10)) && String(e.em).slice(0, 7) === e.mes ? String(e.em).slice(0, 10) : fimDoMes(e.mes));
+      const data = dataExt > h ? h : dataExt, saldoExtrato = r2(e.saldo);
+      const daConta = e.contaId ? realizados.filter(l => contaDoLanc(db, l, porLanc) === e.contaId) : [];
+      /* Movimento do extrato ainda não vinculado que bate com o lançamento (mesmo valor e sentido, até 3 dias, a regra
+         da conciliação): o lançamento já está no saldo do banco, mesmo com a data dele depois do extrato. */
+      const soltos = (e.transacoes || []).filter(t => t && !t.lancId && !t.grupo && t.decisao !== 'ignorado' && W.ehISO(String(t.data || '').slice(0, 10)));
+      const jaNoBanco = l => { const i = soltos.findIndex(t => Math.abs(Math.abs(num(t.valor)) - valorDe(l)) < 0.01 && (num(t.valor) > 0) === W.ehReceita(l) && Math.abs(W.diasEntre(String(t.data).slice(0, 10), dataBaixa(l)) || 0) <= 3);
+        if (i < 0) return false; soltos.splice(i, 1); return true; };
+      const depois = daConta.filter(l => !porLanc.has(l._id) && dataBaixa(l) > data).sort((a, b) => dataBaixa(a).localeCompare(dataBaixa(b))).filter(l => !jaNoBanco(l));
+      const mov = depois.filter(l => dataBaixa(l) <= h);
+      depois.filter(l => dataBaixa(l) > h).forEach(l => agendados.push(l));
+      const entradas = r2(mov.filter(W.ehReceita).reduce((a, l) => a + valorDe(l), 0)), saidas = r2(mov.filter(l => !W.ehReceita(l)).reduce((a, l) => a + valorDe(l), 0));
+      /* Sistema × banco no período do extrato. */
+      const s = saldosExtrato(e), ini = W.ehISO(String(e.de || '').slice(0, 10)) ? String(e.de).slice(0, 10) : String(e.mes) + '-01';
+      const sistemaNoExtrato = s.ini == null || !e.contaId ? null : r2(s.ini + daConta.filter(l => dataBaixa(l) >= ini && dataBaixa(l) <= dataExt).reduce((a, l) => a + sinal(l), 0));
+      const dif = sistemaNoExtrato == null ? null : r2(sistemaNoExtrato - saldoExtrato);
+      return { contaId: e.contaId || '', empresa: e.empresa || c.empresa || 'WindGate', banco: e.banco || c.banco || '', nome: e.contaNome || c.nome || '', mes: e.mes, data, saldoExtrato,
+        entradas, saidas, nMovimentos: mov.length, movimentos: r2(entradas - saidas), saldo: r2(saldoExtrato + entradas - saidas), sistemaNoExtrato, dif: dif != null && Math.abs(dif) >= 0.005 ? dif : 0, extratoId: e._id || '' };
     }).sort((a, b) => a.empresa.localeCompare(b.empresa) || a.banco.localeCompare(b.banco));
-    const vencidos = ((db && db.fin) || []).filter(l => l && !W.realizado(l) && !W.transferencia(l) && empOk(empresa, l.empresa) && W.vencDe(l) && W.vencDe(l) < h);
-    return { total: r2(contas.reduce((a, c) => a + c.saldo, 0)), contas, temExtrato: contas.length > 0, maisAntigo: contas.map(c => c.data).sort()[0] || '',
+    /* Realizado depois dos extratos sem conta bancária com extrato (sem conta ou conta de banco sem extrato) fica fora do
+       caixa e é avisado. Conta que não é banco (ex.: conta gráfica de ICMS) não é caixa e não entra no aviso. */
+    const comBase = new Set(contas.map(c => c.contaId).filter(Boolean)), naoBanco = new Set(contasAtivas(db).filter(c => !ehBanco(c)).map(c => c.id));
+    const desde = contas.map(c => c.data).sort()[0] || '';
+    const semBase = !contas.length ? [] : realizados.filter(l => { if (!empOk(empresa, l.empresa) || porLanc.has(l._id) || dataBaixa(l) > h || dataBaixa(l) <= desde || W.transferencia(l)) return false;
+      const ct = contaDoLanc(db, l, porLanc); return !comBase.has(ct) && !naoBanco.has(ct); });
+    const vencidos = fin.filter(l => !W.realizado(l) && !W.transferencia(l) && empOk(empresa, l.empresa) && W.vencDe(l) && W.vencDe(l) < h);
+    const soma = k => r2(contas.reduce((a, c) => a + c[k], 0));
+    return { total: soma('saldo'), totalExtratos: soma('saldoExtrato'), movimentos: soma('movimentos'), nMovimentos: contas.reduce((a, c) => a + c.nMovimentos, 0), contas, temExtrato: contas.length > 0,
+      maisAntigo: contas.map(c => c.data).sort()[0] || '', diferencas: contas.filter(c => c.dif), agendados, semConta: { n: semBase.length, valor: r2(semBase.reduce((a, l) => a + sinal(l), 0)) },
       vencidosSemBaixa: vencidos.length, distorcido: vencidos.length > 0 };
   }
 
@@ -587,10 +631,14 @@
     const rec = ateFim.filter(W.ehReceita), pagOps = ateFim.filter(l => !W.ehReceita(l) && W.daOperacao(l)), pagFix = ateFim.filter(l => !W.ehReceita(l) && !W.daOperacao(l));
     const vencidos = abertos.filter(l => W.vencDe(l) < h);
     const receber = somaV(rec), pagarOps = somaV(pagOps), pagarFixas = somaV(pagFix), base = cx.temExtrato ? cx.total : 0;
-    const fimMes = base + receber - pagarOps - pagarFixas;
+    /* Realizado com data depois de hoje (pagamento agendado e já baixado): não está no caixa de hoje e sai no dia dele. */
+    const ag = cx.agendados || [], sinalL = l => (W.ehReceita(l) ? 1 : -1) * W.valorDe(l), dataL = l => W.soData(l.liquidadoEm || W.vencDe(l));
+    const agendadoMes = ag.filter(l => dataL(l) <= fim).reduce((a, l) => a + sinalL(l), 0);
+    const fimMes = base + receber - pagarOps - pagarFixas + agendadoMes;
     /* Linha do caixa dia a dia até o fim do mês seguinte; barras por semana. */
     const porDia = {};
     abertos.filter(l => W.vencDe(l) <= fimSeg).forEach(l => { const d = W.vencDe(l) < h ? h : W.vencDe(l); porDia[d] = (porDia[d] || 0) + (W.ehReceita(l) ? 1 : -1) * W.valorDe(l); });
+    ag.filter(l => dataL(l) <= fimSeg).forEach(l => { const d = dataL(l); porDia[d] = (porDia[d] || 0) + sinalL(l); });
     const serie = []; let saldo = base, cruza = null;
     for (let d = h; d <= fimSeg; d = diaMais(d, 1)) { saldo += porDia[d] || 0; serie.push({ data: d, saldo }); if (cruza == null && saldo < minimo) cruza = d; }
     const semanas = [];
@@ -602,7 +650,7 @@
     /* Saídas do mês: quanto já saiu (pago no mês) e o total do mês (pago + em aberto até o fim). */
     const mes = h.slice(0, 7), pagoNoMes = (db.fin || []).filter(l => l && W.realizado(l) && !W.ehReceita(l) && !W.transferencia(l) && W.empresaOk(l, emp) && String(l.liquidadoEm || W.vencDe(l)).slice(0, 7) === mes);
     const saidas = k => { const pg = somaV(pagoNoMes.filter(k)), ab = somaV(abertos.filter(l => !W.ehReceita(l) && k(l) && W.vencDe(l).slice(0, 7) <= mes)); return { pago: pg, total: pg + ab }; };
-    return { hoje: h, fim, caixa: cx, receber, receberVencido: somaV(rec.filter(l => W.vencDe(l) < h)), nReceber: rec.length, pagarOps, pagarFixas, fimMes, minimo, abaixoMinimo: fimMes < minimo,
+    return { hoje: h, fim, caixa: cx, agendadoMes: r2(agendadoMes), receber, receberVencido: somaV(rec.filter(l => W.vencDe(l) < h)), nReceber: rec.length, pagarOps, pagarFixas, fimMes, minimo, abaixoMinimo: fimMes < minimo,
       vencidos: { n: vencidos.length, pagamentos: vencidos.filter(l => !W.ehReceita(l)).length, recebimentos: vencidos.filter(W.ehReceita).length, valor: somaV(vencidos) },
       distorcido: vencidos.length > 0, serie, semanas, cruzaMinimo: cruza, proximos7: sete.slice(0, 10), nProximos7: sete.length,
       saidasMes: { operacoes: saidas(W.daOperacao), fixas: saidas(l => !W.daOperacao(l)) } };
@@ -667,7 +715,7 @@
     return { ok: true };
   }
 
-  return { carteiraOps, caixaDoMes, indicadoresGestao, caixaMinimo, salvarCaixaMinimo, CAIXA_MINIMO_PADRAO, fimDoMes, caixaHoje, TIPOS_CONTA, ehBanco, contasBancarias, migrarContas, movimentoDaChave, vincularGrupo, desvincularGrupo, vincularUm, sugestoesConciliacao, corrigirDataPagamento, mudarConta, MOTIVOS_SEM_NOTA, MOTIVO_EXIGE_OBS, motivosSemNota, NATUREZAS, naturezas, TIPOS_CONTRAPARTE, SEM_DOCUMENTO, TIPOS_COMPROVANTE,
+  return { carteiraOps, caixaDoMes, indicadoresGestao, caixaMinimo, salvarCaixaMinimo, CAIXA_MINIMO_PADRAO, fimDoMes, caixaHoje, composicaoCaixa, TIPOS_CONTA, ehBanco, contasBancarias, migrarContas, movimentoDaChave, vincularGrupo, desvincularGrupo, vincularUm, sugestoesConciliacao, corrigirDataPagamento, mudarConta, MOTIVOS_SEM_NOTA, MOTIVO_EXIGE_OBS, motivosSemNota, NATUREZAS, naturezas, TIPOS_CONTRAPARTE, SEM_DOCUMENTO, TIPOS_COMPROVANTE,
     situacaoLanc: situacao, contraparteOk, notaOk, comprovanteOk, classificado, somaNotas, contasAtivas, contaDoLanc, saldosExtrato, parecido,
     normalizarLeitura, empresaDoDoc, sugerirComprovante, legendaDoComprovante, aplicarComprovante, sugerirNotas, casarTransferencias, fechamento, PENDENCIAS,
     notaTexto, COLUNAS_PACOTE, linhasPacote };

@@ -79,11 +79,17 @@
   }
   function caixa(el) {
     const c = W.caixaDoMes(H.db, emp(), W.hojeISO()), cx = c.caixa;
-    const datas = cx.contas.map(x => `${x.empresa === 'JeT' ? 'JeT' : 'SF'} ${x.banco || x.nome || ''} ${W.dataBR(x.data).slice(0, 5)}`).join(' · ');
+    /* Caixa hoje = extrato + o que foi lançado depois (W.caixaHoje); a composição de cada conta fica no "title". */
+    const nomeC = x => `${x.empresa === 'JeT' ? 'JeT' : 'SF'} ${x.banco || x.nome || ''}`;
+    const detalhe = cx.contas.map(x => `${nomeC(x)}: extrato ${W.dataBR(x.data)} ${brl(x.saldoExtrato)} ${x.movimentos < 0 ? '−' : '+'} ${brl(Math.abs(x.movimentos))} lançados depois = ${brl(x.saldo)}${x.dif ? ` · sistema × banco no extrato: ${brl(x.dif)}` : ''}`).join('\n');
+    const difs = (cx.diferencas || []).map(x => `${nomeC(x)} ${brl(x.dif)}`).join(', ');
+    const datas = `<span title="${esc(detalhe)}">${esc(W.composicaoCaixa(cx, k))}</span>`
+      + (difs ? ` · <b style="color:var(--warn)">sistema × banco: ${esc(difs)}</b>` : '')
+      + (cx.semConta && cx.semConta.n ? ` · <b style="color:var(--warn)">${cx.semConta.n} lançamento(s) sem conta bancária fora do caixa</b>` : '');
     const tipo = l => (W.daOperacao(l) ? 'operação' : 'fixa');
     const barra = (r, s, cor) => `<div style="display:flex;flex-direction:column;gap:5px;padding:4px 0"><div style="display:flex;justify-content:space-between"><b style="font-size:13px">${r}</b><span class="note">${k(s.pago)} de ${k(s.total)}</span></div><div style="height:8px;border-radius:99px;background:var(--surface-2);overflow:hidden"><i style="display:block;height:100%;width:${s.total ? Math.min(100, s.pago / s.total * 100) : 0}%;background:${cor}"></i></div></div>`;
     el.innerHTML = `<div class="kpis" style="margin-bottom:14px">
-        ${kpi('Caixa hoje', cx.temExtrato ? k(cx.total) : '—', cx.temExtrato ? esc(datas) + (c.distorcido ? ' · <b style="color:var(--warn)">pode estar distorcido</b>' : '') : 'sem extrato: lance em Fiscal & Contabilidade', null, 'fiscal')}
+        ${kpi('Caixa hoje', cx.temExtrato ? k(cx.total) : '—', cx.temExtrato ? datas + (c.distorcido ? ` · <b style="color:var(--warn)">pode estar distorcido: ${c.vencidos.n} vencido(s) sem baixa</b>` : '') : 'sem extrato: lance em Fiscal & Contabilidade', null, 'fiscal')}
         ${kpi('+ A receber', k(c.receber), `até ${W.dataBR(c.fim).slice(0, 5)}${c.receberVencido ? ' · ' + k(c.receberVencido) + ' vencido' : ''}`, 'var(--ok)', 'contas')}
         ${kpi('− Pagar operações', k(c.pagarOps), 'fábrica, frete, impostos, porto', 'var(--crit)', 'contas')}
         ${kpi('− Pagar fixas', k(c.pagarFixas), 'folha, aluguel, sistemas, contabilidade', 'var(--crit)', 'contas')}
