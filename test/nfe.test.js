@@ -85,7 +85,10 @@ const autorizada = (db, cen, op, m, chave) => ({ _id: 'n-' + cen + op, ref: 'wg-
   ok(iA.codigo_produto === '1' && iA.descricao === 'ITEM 1 - Betoneira 400L', 'código = nº do item da DUIMP; descrição "ITEM 1 - …", como no Maino');
   ok(iA.icms_situacao_tributaria === '51' && iA.icms_base_calculo === 0 && iA.icms_valor === 0 && mA.totais.icms === 0, 'ICMS CST 51 zerado (benefício de AL fica fora da nota)');
   // IBS/CBS: base = VA 10.000 + II 2.000 + Siscomex 154,23 + AFRMM 250 = 12.404,23 · CBS 0,9% = 111,64 · IBS 0,1% = 12,40
-  ok(iA.ibs_cbs_situacao_tributaria === '000' && iA.ibs_cbs_classificacao_tributaria === '000001' && iA.ibs_cbs_base_calculo === 12404.23 && iA.cbs_valor === 111.64 && iA.ibs_uf_valor === 12.4, 'IBS/CBS CST 000 / 000001 sobre 12.404,23: CBS 111,64 e IBS 12,40');
+  ok(iA.ibs_cbs_situacao_tributaria === undefined && iA.cbs_valor === undefined && mA.totais.cbs === 0 && iA.pis_valor === 210, 'padrão de 2026: sem o grupo IBS/CBS (o DANFE da Focus sai com PIS e COFINS)');
+  const dbIbs = banco(); dbIbs.hubPainel = Object.assign({}, dbIbs.hubPainel, { _nfeCenarios: { A: { campos: { ibs_cbs_cst: '000', ibs_cbs_classificacao: '000001' } } } });
+  const iAi = montar(dbIbs, 'A', 'OP20').payload.items[0];
+  ok(iAi.ibs_cbs_situacao_tributaria === '000' && iAi.ibs_cbs_classificacao_tributaria === '000001' && iAi.ibs_cbs_base_calculo === 12404.23 && iAi.cbs_valor === 111.64 && iAi.ibs_uf_valor === 12.4 && iAi.pis_valor === 210, 'com o grupo definido pelo contador: IBS/CBS CST 000 / 000001 sobre 12.404,23: CBS 111,64 e IBS 12,40');
   // Total como na NF 82 do Maino = 9.500 + 480 + 20 + II 2.000 + Siscomex 154,23 + PIS 210 + COFINS 965 + AFRMM 250 = 13.579,23
   ok(iA.valor_outras_despesas === 154.23 && mA.totais.total === 13579.23 && mA.totais.somaItens === mA.totais.total && mA.payload.valor_total === 13579.23, 'outras despesas = Siscomex 154,23; total 13.579,23 com PIS, COFINS e AFRMM (como na NF 82) = soma dos itens');
   ok(mA.payload.natureza_operacao === 'IMPORTACAO' && mA.payload.modalidade_frete === 0 && mA.payload.volumes[0].quantidade === 2 && mA.payload.volumes[0].especie === 'UNIDADES', 'natureza IMPORTACAO, frete por conta do remetente (0) e volumes: 2 UNIDADES, como na NF 82');
@@ -389,7 +392,9 @@ const autorizada = (db, cen, op, m, chave) => ({ _id: 'n-' + cen + op, ref: 'wg-
   const cb = F.ultimoCorpo;
   ok(cb.valor_produtos === 9500 && cb.valor_frete === 480 && cb.valor_seguro === 20 && cb.valor_total_ii === 2000 && cb.valor_ipi === 0 && cb.valor_pis === 210 && cb.valor_cofins === 965 && cb.valor_outras_despesas === 154.23 && cb.icms_valor_total === 0 && cb.valor_total === 13579.23 && cb.data_entrada_saida === cb.data_emissao,
     'totais do cabeçalho enviados à Focus: total 13.579,23 da nota (com PIS, COFINS e AFRMM) e data de entrada = emissão');
-  ok(cb.ibs_cbs_base_calculo === 12404.23 && cb.cbs_valor_total === 111.64 && cb.ibs_valor_total === 12.4, 'totais do IBS/CBS no cabeçalho: base 12.404,23, CBS 111,64, IBS 12,40');
+  ok(cb.ibs_cbs_base_calculo === undefined && cb.cbs_valor_total === undefined && cb.valor_pis === 210, 'entrada sem o grupo IBS/CBS: o cabeçalho vai sem os totais de IBS/CBS');
+  const cbI = R.totaisCabecalho(montar(dbIbs, 'A', 'OP20').payload.items);
+  ok(cbI.ibs_cbs_base_calculo === 12404.23 && cbI.cbs_valor_total === 111.64 && cbI.ibs_valor_total === 12.4, 'com o grupo definido: totais do IBS/CBS no cabeçalho: base 12.404,23, CBS 111,64, IBS 12,40');
   const tF = R.totaisCabecalho(mF.payload.items), tC = R.totaisCabecalho(mC.payload.items);
   ok(tF.valor_total === 30000 && tF.icms_valor_total === 1200 && tF.icms_valor_total_uf_destino === 1440 && tC.valor_total === 21000 && tC.valor_ipi === 1000 && tC.icms_base_calculo === 20000, 'saídas: total 30.000 com DIFAL 1.440 no cabeçalho (fora do total); C com IPI por fora = 21.000');
   r = await chamar('davi', 'POST', `/api/nfe/${nA._id}/transmitir`);

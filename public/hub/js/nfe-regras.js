@@ -37,16 +37,18 @@
       consumidor_final: 0, presenca_comprador: 9, modalidade_frete: 0,
       icms_origem: '1', icms_cst: '51', icms_aliquota: null, icms_aliquota_sem_beneficio: 19, icms_reducao_base: 0,
       ipi_cst: '00', ipi_enquadramento: '999', pis_cst: '50', cofins_cst: '50', pis_aliquota: null, cofins_aliquota: null, pis_cst_extinto: '08',
-      ibs_cbs_cst: '000', ibs_cbs_classificacao: '000001', difal: false, aplica_monofasico: false, exige_referencia: false, piso_saida: false,
+      /* Sem o grupo IBS/CBS em 2026 (só informativo): com ele, o DANFE novo da Focus troca os quadros de PIS e COFINS
+         pelos de IBS/CBS (NF 102, 02/12). Em 2027 o grupo vira pendência até o contador definir o CST e o cClassTrib. */
+      ibs_cbs_cst: '', ibs_cbs_classificacao: '', difal: false, aplica_monofasico: false, exige_referencia: false, piso_saida: false,
       /* Nota de entrada nasce da DUIMP. Composição do valor do produto e de "outras
          despesas": escolha do contador (Pedro) — os padrões abaixo são sugestão. */
       /* Padrão da NF de entrada do Maino (NF 88): produto = mercadoria, frete no item, ICMS CST 51
-         zerado (o benefício de AL fica como custo à parte), IBS/CBS CST 000 / cClassTrib 000001. */
+         zerado (o benefício de AL fica como custo à parte). */
       a_vprod: 'mercadoria', a_tributo_valor: 'devido', a_icms_modo: 'zero',
       // NF 82 do Maino: total = produtos + frete + seguro + II + IPI + outras + PIS + COFINS + AFRMM (97.390,84).
       a_total_soma: 'pis,cofins,afrmm', a_volume_especie: 'UNIDADES',
       a_outras_pis_cofins: false, a_outras_siscomex: true, a_outras_afrmm: false, a_outras_icms: false, a_icms_base_despesas: true,
-      obs: 'Nasce da DUIMP importada, no padrão da NF de entrada do Maino: valor do produto = mercadoria, frete e seguro no item, ICMS CST 51 zerado (benefício de AL como custo à parte), IBS/CBS CST 000 / cClassTrib 000001. Outras despesas = Taxa Siscomex: conferir com o XML da NF 88.' },
+      obs: 'Nasce da DUIMP importada, no padrão da NF de entrada do Maino: valor do produto = mercadoria, frete e seguro no item, ICMS CST 51 zerado (benefício de AL como custo à parte), sem o grupo IBS/CBS em 2026 (o DANFE sai com PIS e COFINS). Outras despesas = Taxa Siscomex: conferir com o XML da NF 88.' },
     { k: 'B', nome: 'Saída na conta e ordem', emitente: 'WindGate', destino: 'adquirente', tipo_documento: 1, finalidade_emissao: 1,
       natureza_operacao: 'Saída de mercadoria importada por conta e ordem de terceiro', cfop_exterior: '', cfop_interna: '', cfop_interestadual: '',
       consumidor_final: 0, presenca_comprador: 9, modalidade_frete: 9,
