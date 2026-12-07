@@ -107,6 +107,25 @@ console.log('\nBloco 4.2–4.4 — Custeio pela PTAX do dia (simulada +5%), lan�
   ok(e2.componentes.find(x => x.k === 'fob').fixo && e2.componentes.find(x => x.k === 'frete').fixo, 'câmbio fechado congela o FOB; frete pago congela o frete');
 }
 
+console.log('\nBloco 2 — Contêiner com espaço morto:');
+{
+  const WX = Object.assign({}, W, require('../public/hub/js/cambio-regras.js'), require('../public/hub/js/fin-regras.js'));
+  const mk = () => ({ quotes: {}, ops: [{ id: 'OP26', papel: 'mae', status: 'producao' }, { id: 'OP26.1', maeId: 'OP26', cliente: 'Diagonal', status: 'producao', m3: 120 }, { id: 'OP26.2', maeId: 'OP26', cliente: 'Neto', status: 'producao', m3: 40 }],
+    fin: [{ _id: 'r1', op: 'OP26.1', tipo: 'Receita', valor: 100000, status: 'Previsto', vencimento: '2026-12-20' }, { _id: 'r2', op: 'OP26.2', tipo: 'Receita', valor: 45000, status: 'Previsto', vencimento: '2026-12-20' },
+      { _id: 'd1', op: 'OP26.1', tipo: 'Despesa', valor: 60000, status: 'Realizado', liquidadoEm: '2026-11-01', vencimento: '2026-11-01', custo: 'fob' },
+      { _id: 'd2', op: 'OP26.2', tipo: 'Despesa', valor: 26000, status: 'Realizado', liquidadoEm: '2026-11-01', vencimento: '2026-11-01', custo: 'fob' }] });
+  const db = mk(), finAntes = JSON.stringify(db.fin);
+  ok(WX.custoConteinerDe(db, db.ops[0]).modo === 'm3', 'padrão: rateio por m³');
+  const sim = WX.simularCustoConteiner(db, 'OP26', 'absorve', 'OP26.1');
+  ok(sim && !db.ops[0].custoConteiner && perto(sim.total.lancadoAntes, sim.total.lancadoDepois) && perto(sim.total.lancadoAntes, (100000 - 60000) + (45000 - 26000)), 'simular mostra antes/depois e não grava; pelos lançamentos o total do contêiner é igual nos dois modos');
+  const r = WX.definirCustoConteiner(db, 'OP26', 'absorve', 'OP26.1', 'Samir', '2026-12-07T10:00:00Z');
+  ok(r.ok && WX.custoConteinerDe(db, db.ops[0]).filha === 'OP26.1' && JSON.stringify(db.fin) === finAntes, 'confirmado: grava o modo (b) com a filha principal, sem mexer em lançamento');
+  ok(WX.definirCustoConteiner(db, 'OP26', 'm3', null, 'Samir').ok && WX.definirCustoConteiner(db, 'OP26', 'absorve', 'OP26.1', 'Samir').ok && db.ops[0].custoConteinerHist.length === 3, 'trocar e voltar fica no histórico da mãe');
+  const db2 = mk(); ok(WX.marcarOP26EspacoMorto(db2, '2026-12-07T10:00:00Z') && db2.ops[0].custoConteiner.filha === 'OP26.1' && !WX.marcarOP26EspacoMorto(db2) && JSON.stringify(db2.fin) === finAntes, 'OP26 marcada uma vez no modo (b) com a OP26.1, sem recalcular lançamentos');
+  const tot = WX.carteiraOps(db2, 'todas', 'todas', '2026-12-07').total.lucro;
+  ok(perto(tot, 59000), 'Carteira: total do contêiner continua o dos lançamentos (R$ 59.000 no exemplo)');
+}
+
 console.log('\nBloco 4.6 — Classe de custo é campo; a descrição só sugere:');
 {
   const db = { ops: [{ id: 'OP7', status: 'transito' }], fin: [

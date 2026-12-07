@@ -269,7 +269,18 @@
     const previsto = vazio(); Object.assign(previsto, cus.previsto || (cq ? cq.valores : {}));
     /* Previsto aprovado antes de 06/12 levava o DIFAL do cliente no imposto de venda: sai na leitura (o gravado fica como está). */
     if (cus.previsto && !cus.semDifalCliente0612 && cq && cq.difalCliente > 0) previsto.impVenda = Math.max(0, previsto.impVenda - cq.difalCliente);
-    const fobUSD = num(cus.fobUSD) || (cq ? cq.fobUSD : 0), freteUSD = num(cus.freteUSD) || (cq ? cq.freteUSD : 0);
+    /* Espaço morto: a filha que não absorve não tem custo de contêiner; a principal fica com o das outras (simulado e previsto da cotação). */
+    const maeCC = o.maeId ? (db.ops || []).find(x => x && x.id === o.maeId) : null, cc = maeCC ? custoConteinerDe(db, maeCC) : { modo: 'm3' };
+    let freteUSDcc = null;
+    if (cc.modo === 'absorve') {
+      const outras = W.filhasDe(db, maeCC.id).filter(f => f.id !== o.id).map(f => custoCotacao(cotacaoDaOp(db, f))).filter(Boolean);
+      CLASSES_CONTEINER.forEach(k => {
+        const delta = cc.filha === o.id ? outras.reduce((a, c) => a + (c.valores[k] || 0), 0) : -(simulado[k] || 0);
+        simulado[k] = (simulado[k] || 0) + delta; if (!cus.previsto) previsto[k] = (previsto[k] || 0) + delta;
+      });
+      freteUSDcc = cc.filha === o.id ? (cq ? cq.freteUSD : 0) + outras.reduce((a, c) => a + (c.freteUSD || 0), 0) : 0;
+    }
+    const fobUSD = num(cus.fobUSD) || (cq ? cq.fobUSD : 0), freteUSD = freteUSDcc != null ? freteUSDcc : num(cus.freteUSD) || (cq ? cq.freteUSD : 0);
     const taxaPrevista = num(cus.taxaPrevista) || (cq ? cq.taxa : 0);
     const realizado = vazio(), aPagar = vazio(), receita = { prevista: 0, recebida: 0 };
     lancOp(db, opId).forEach(l => {
@@ -318,7 +329,7 @@
     const custoProjetado = linhas.reduce((a, x) => a + x.projetado, 0);
     const margem = v => receitaTotal ? (receitaTotal - v) / receitaTotal : null;
     return {
-      rateioDaMae: rateioDaFilha, op: o, cotacao: q ? q.id : null, temCotacao: !!cq, previstoAprovado: !!cus.previsto, aprovadoPor: cus.aprovadoPor || '', aprovadoEm: cus.aprovadoEm || '',
+      custoConteiner: cc, rateioDaMae: rateioDaFilha, op: o, cotacao: q ? q.id : null, temCotacao: !!cq, previstoAprovado: !!cus.previsto, aprovadoPor: cus.aprovadoPor || '', aprovadoEm: cus.aprovadoEm || '',
       linhas, simulado: soma(simulado), previsto: totPrev, realizado: totReal, aPagar: totAPagar, projetado: custoProjetado,
       receita: receitaTotal, receitaRecebida: receita.recebida, margemSimulada: cq && cq.preco ? (cq.preco - soma(simulado)) / cq.preco : null,
       margemPrevista: totPrev > 0 ? margem(totPrev) : null, margemProjetada: margem(custoProjetado), desvio: totPrev ? (custoProjetado - totPrev) / totPrev : null,
@@ -363,7 +374,17 @@
     const pesos = Object.fromEntries(dd.map(x => [x.id, impostosFederais(x.d.itens)]));
     return Object.values(pesos).some(v => v > 0) ? { criterio: 'duimp', pesos } : null;
   }
+  /* ===== 06/12 · Bloco 2: custo do contêiner — rateio por m³ (padrão) ou cliente principal absorve (espaço morto) =====
+     No modo "absorve", frete internacional (e da China), seguro, porto/agente/despachante e demurrage ficam 100% na filha
+     principal; a do espaço morto fica só com os custos próprios (FOB e câmbio, impostos, imposto de venda, taxas). */
+  const CLASSES_CONTEINER = ['frete', 'seguro', 'porto', 'demurrage'];
+  function custoConteinerDe(db, m) {
+    const c = (m && m.custoConteiner) || {}, ids = m ? W.filhasDe(db, m.id).map(o => o.id) : [];
+    return c.modo === 'absorve' && ids.includes(c.filha) ? { modo: 'absorve', filha: c.filha } : { modo: 'm3', filha: null };
+  }
   function partesDaClasse(db, m, classe) {
+    const cc = custoConteinerDe(db, m);
+    if (cc.modo === 'absorve' && CLASSES_CONTEINER.includes(classe)) return { criterio: 'absorve', pesos: Object.fromEntries(W.filhasDe(db, m.id).map(o => [o.id, o.id === cc.filha ? 1 : 0])) };
     const cfg = (m.rateio || {})[classe] || {};
     if (!cfg.criterio && classe === 'impostos') { const d = pesosDaDuimp(db, m); if (d) return d; }
     return pesosPor(db, m, cfg.criterio || RATEIO_MAE_PADRAO[classe] || 'm3', cfg.pct);
@@ -400,6 +421,44 @@
   }
   const conferirPct = (ids, pct) => { const t = ids.reduce((a, id) => a + (+pct[id] || 0), 0); return Math.abs(t - 100) > 0.001 ? `Os percentuais somam ${t.toLocaleString('pt-BR')}%, e precisam somar 100%.` : ''; };
   /** Muda o critério de uma classe na mãe. Para 'padrao', volta ao critério que vale para todos. */
+  /** Cotação de uma filha do espaço morto (2.2/2.4): o mesmo cálculo sem os custos do contêiner, com o preço e as parcelas como estão. */
+  function cotacaoEspacoMorto(db, q) {
+    if (!q || !q.id) return null;
+    const o = (db.ops || []).find(x => x && x.maeId && (x.quoteId === q.id || String(((q.fields || {}).opNum) || '').trim().toUpperCase() === String(x.id).toUpperCase()));
+    const m = o && (db.ops || []).find(x => x && x.id === o.maeId), cc = m ? custoConteinerDe(db, m) : null;
+    if (!cc || cc.modo !== 'absorve' || cc.filha === o.id) return null;
+    const cq = custoCotacao(cotacaoDaOp(db, o)); if (!cq) return null;
+    const tirado = r2(CLASSES_CONTEINER.reduce((a, k) => a + (cq.valores[k] || 0), 0)), custo = r2(cq.total - tirado), receita = r2(cq.precoContrato);
+    return { op: o.id, mae: m.id, absorve: cc.filha, receita, custoComRateio: r2(cq.total), tirado, custo, lucro: r2(receita - custo), margem: receita ? (receita - custo) / receita : null };
+  }
+  /** Antes × depois por filha ao trocar o modo do custo do contêiner. Não grava nada. */
+  function simularCustoConteiner(db, maeId, modo, filha, opts) {
+    const m = (db.ops || []).find(x => x && x.id === maeId); if (!W.ehMae(m)) return null;
+    const fs = W.filhasDe(db, maeId), ler = () => fs.map(f => { const c = custeioOp(db, f.id, opts); const r = (W.resultadoPorOp ? W.resultadoPorOp(db, 'todas') : []).find(x => x.op === f.id);
+      return { op: f.id, cliente: f.cliente || '', receita: c ? r2(c.receita) : 0, custo: c ? r2(c.projetado) : 0, lucro: c ? r2(c.receita - c.projetado) : 0, lucroLancado: r ? r2((r.receita || 0) - (r.despesa || 0)) : 0 }; });
+    const guardado = m.custoConteiner, antes = ler();
+    m.custoConteiner = modo === 'absorve' ? { modo, filha } : { modo: 'm3' };
+    let depois; try { depois = ler(); } finally { if (guardado === undefined) delete m.custoConteiner; else m.custoConteiner = guardado; }
+    const tot = (xs, k) => r2(xs.reduce((a, x) => a + x[k], 0));
+    return { filhas: fs.map((f, i) => ({ op: f.id, cliente: f.cliente || '', antes: antes[i], depois: depois[i] })),
+      total: { antes: tot(antes, 'lucro'), depois: tot(depois, 'lucro'), lancadoAntes: tot(antes, 'lucroLancado'), lancadoDepois: tot(depois, 'lucroLancado') } };
+  }
+  /** Grava o modo (com confirmação na tela). Lançamentos não são recalculados. */
+  function definirCustoConteiner(db, maeId, modo, filha, por, agora) {
+    const m = (db.ops || []).find(x => x && x.id === maeId); if (!W.ehMae(m)) return { ok: false, msg: 'Só a operação-mãe tem custo do contêiner.' };
+    if (modo === 'absorve' && !W.filhasDe(db, maeId).some(f => f.id === filha)) return { ok: false, msg: 'Escolha a filha que absorve o contêiner.' };
+    const antes = m.custoConteiner || { modo: 'm3' };
+    m.custoConteiner = modo === 'absorve' ? { modo, filha, em: agora || new Date().toISOString(), por: por || '' } : { modo: 'm3', em: agora || new Date().toISOString(), por: por || '' };
+    m.custoConteinerHist = (m.custoConteinerHist || []).concat([{ de: antes.modo + (antes.filha ? ':' + antes.filha : ''), para: modo + (filha && modo === 'absorve' ? ':' + filha : ''), em: m.custoConteiner.em, por: por || '' }]);
+    return { ok: true };
+  }
+  /** 06/12 · 2.4: a OP26 já foi ajustada à mão no Financeiro no modo (b), com a OP26.1 absorvendo. Só marca (uma vez); nada é recalculado. */
+  function marcarOP26EspacoMorto(db, agora) {
+    const m = (db.ops || []).find(x => x && x.id === 'OP26');
+    if (!m || m.custoConteiner || !W.filhasDe(db, 'OP26').some(f => f.id === 'OP26.1')) return false;
+    m.custoConteiner = { modo: 'absorve', filha: 'OP26.1', em: agora || new Date().toISOString(), por: 'ajuste de 06/12 (lançamentos já ajustados à mão)' };
+    return true;
+  }
   function definirRateioMae(db, maeId, classe, criterio, pct) {
     const m = (db.ops || []).find(x => x && x.id === maeId); if (!W.ehMae(m)) return { ok: false, msg: 'Só a operação-mãe tem rateio.' };
     m.rateio = Object.assign({}, m.rateio);
@@ -794,7 +853,7 @@ Modelo para revisão jurídica antes da assinatura.`;
     return out.sort((a, b) => b.nivel - a.nivel);
   }
 
-  return { SPREAD_AGENTE, agenteDaOp, spreadAgente, efeitoDolar, temClasse, sugerirClasse, exigeClasse, semClasseNaOp, lancBloqueadoNaMae, diagnosticoMae, repararMae, partesDoPagamento, lancarPagamentoConteiner, cenariosCaixa, CENARIOS_CAIXA, CRITERIOS_MAE, RATEIO_MAE_PADRAO, ratearCentavos, rateioDaMae, partesFabrica, alocarFabrica, definirRateioMae, definirAlocacaoFabrica, custeioConsolidado, coberturaFabrica, travaFabrica, liberarFabrica, classesDoTexto, classesAmbiguas, dividirLancamento, capacidadeDoTipo, medidasFilha, ocupacaoDaMae, numDuimp, retratoDuimp, opsDaDuimp, duimpDaOp, impostosFederais, MODALIDADES, modalidadeDe, CLASSES, CLASSE_ROTULO, classeDe, custoCotacao, cotacaoDaOp, custeioOp, cambioOp, aprovarPrevisto, exposicaoCambio,
+  return { cotacaoEspacoMorto, CLASSES_CONTEINER, custoConteinerDe, simularCustoConteiner, definirCustoConteiner, marcarOP26EspacoMorto, SPREAD_AGENTE, agenteDaOp, spreadAgente, efeitoDolar, temClasse, sugerirClasse, exigeClasse, semClasseNaOp, lancBloqueadoNaMae, diagnosticoMae, repararMae, partesDoPagamento, lancarPagamentoConteiner, cenariosCaixa, CENARIOS_CAIXA, CRITERIOS_MAE, RATEIO_MAE_PADRAO, ratearCentavos, rateioDaMae, partesFabrica, alocarFabrica, definirRateioMae, definirAlocacaoFabrica, custeioConsolidado, coberturaFabrica, travaFabrica, liberarFabrica, classesDoTexto, classesAmbiguas, dividirLancamento, capacidadeDoTipo, medidasFilha, ocupacaoDaMae, numDuimp, retratoDuimp, opsDaDuimp, duimpDaOp, impostosFederais, MODALIDADES, modalidadeDe, CLASSES, CLASSE_ROTULO, classeDe, custoCotacao, cotacaoDaOp, custeioOp, cambioOp, aprovarPrevisto, exposicaoCambio,
     FREE_TIME_PADRAO, freeTimeDe, relogioConteiner, conteineres, contaCorrente, creditoClientes,
     REGRAS_TRIBUTARIAS, regrasTributarias, tributosNaData, avisosTributarios, simularTransicao,
     COMPLIANCE_TIPOS, complianceVencendo, contratoDaOp, modeloContrato, marcos, excecoes };

@@ -774,6 +774,11 @@ async function rodarTarefas(forcar) {
     const aj = require('../public/hub/js/cotacao-regras.js').recalcularAprovadas5291(memoryDB, 'sistema', new Date().toISOString());
     if (aj.length) { await dbStore.salvar(memoryDB, DB_FILE_PATH); console.log(`🧮 DIFAL 52/91: margem recalculada em ${aj.length} cotação(ões) aprovada(s), preço mantido: ${aj.map(x => x.id).join(', ')}`); }
   } catch (e) { console.warn('⚠️ Recalcular margem 52/91:', e.message); }
+  /* 06/12 · Bloco 2.4: OP26 no modo "cliente principal absorve" (OP26.1), uma vez. Só acrescenta o campo; lançamentos ficam como estão. */
+  try {
+    const CX = Object.assign({}, require('../public/hub/js/regras.js'), require('../public/hub/js/comex.js'));
+    if (CX.marcarOP26EspacoMorto(memoryDB, new Date().toISOString())) { await dbStore.salvar(memoryDB, DB_FILE_PATH); console.log('📦 OP26 marcada como espaço morto (OP26.1 absorve o contêiner), sem recalcular lançamentos.'); }
+  } catch (e) { console.warn('⚠️ OP26 espaço morto:', e.message); }
   const r = tarefasAuto.rodadaDiaria(memoryDB, new Date().toISOString(), forcar);
   if (r.iniciou || r.rodou) {
     await dbStore.salvar(memoryDB, DB_FILE_PATH);
