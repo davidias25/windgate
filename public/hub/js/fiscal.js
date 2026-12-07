@@ -105,7 +105,8 @@
       const t = achar(b.dataset.prop); if (!t) return;
       const op = m.querySelector(`[data-op="${b.dataset.prop}"]`).value, agora = new Date().toISOString(), lid = W.novoId();
       H.db.fin.unshift({ _id: lid, data: t.data, vencimento: t.data, liquidadoEm: t.data, op, tipo: t.valor < 0 ? 'Despesa' : 'Receita', categoria: '', fixo: false, desc: (t.memo || 'Movimento do banco').slice(0, 120),
-        valor: Math.abs(t.valor), valorPago: Math.abs(t.valor), valorPrevisto: null, status: 'Realizado', empresa: e.empresa || 'WindGate', comp: '', nf: '', por: eu(), criadoEm: agora, origem: 'conciliacao', aprovacaoPendente: true, extratoId: e._id });
+        valor: Math.abs(t.valor), valorPago: Math.abs(t.valor), valorPrevisto: null, status: 'Realizado', empresa: e.empresa || 'WindGate', comp: '', nf: '', por: eu(), criadoEm: agora, origem: 'conciliacao', aprovacaoPendente: true, extratoId: e._id,
+        comprovante: { tipo: 'extrato', valor: Math.abs(t.valor), data: t.data, extratoId: e._id, obs: 'linha do extrato' } });
       t.lancId = lid; t.decisao = 'proposto';
       H.salvar(); H.toast('Lançamento proposto: aguarda aprovação na Torre. Complete a contraparte e a nota (ou o motivo).'); H.fecharModal();
       const nl = H.db.fin.find(x => x && x._id === lid); if (nl && H.editarLanc) H.editarLanc(nl); else conciliar(id);
@@ -200,7 +201,8 @@
     m.querySelector('#rmprop').onclick = () => {
       const t = mv.t, e = mv.e, agora = new Date().toISOString(), lid = W.novoId();
       H.db.fin.unshift({ _id: lid, data: t.data, vencimento: t.data, liquidadoEm: t.data, op: m.querySelector('#rmo').value, tipo: t.valor < 0 ? 'Despesa' : 'Receita', categoria: '', fixo: false, desc: (t.memo || 'Movimento do banco').slice(0, 120),
-        valor: Math.abs(t.valor), valorPago: Math.abs(t.valor), valorPrevisto: null, status: 'Realizado', empresa: e.empresa || 'WindGate', contaId: e.contaId, comp: '', nf: '', por: eu(), criadoEm: agora, origem: 'conciliacao', aprovacaoPendente: true, extratoId: e._id });
+        valor: Math.abs(t.valor), valorPago: Math.abs(t.valor), valorPrevisto: null, status: 'Realizado', empresa: e.empresa || 'WindGate', contaId: e.contaId, comp: '', nf: '', por: eu(), criadoEm: agora, origem: 'conciliacao', aprovacaoPendente: true, extratoId: e._id,
+        comprovante: { tipo: 'extrato', valor: Math.abs(t.valor), data: t.data, extratoId: e._id, obs: 'linha do extrato' } });
       t.lancId = lid; t.decisao = 'proposto'; H.salvar(); H.fecharModal(); H.toast('Lançamento proposto: aguarda aprovação na Torre.');
       const nl = H.db.fin.find(x => x && x._id === lid); if (nl && H.editarLanc) H.editarLanc(nl); else H.render();
     };

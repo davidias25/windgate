@@ -499,6 +499,7 @@
     const fs = W.filhasDe(db, maeId); if (!fs.length) return { ok: false, msg: 'Este contêiner não tem filhas.' };
     if (!(+dd.valor > 0)) return { ok: false, msg: 'Informe o valor.' };
     if (!CLASSE_ROTULO[dd.classe]) return { ok: false, msg: 'Escolha a classe.' };
+    if (dd.exigeComprovante && dd.status !== 'Previsto' && !dd.comp) return { ok: false, msg: 'Sem comprovante a baixa fica travada: anexe o comprovante do pagamento.' };
     const p = partesDoPagamento(db, m, dd.classe), val = ratearCentavos(dd.valor, p.pesos), data = dd.data || W.hojeISO(), real = dd.status !== 'Previsto', out = [];
     fs.forEach(f => {
       const v = val[f.id] || 0; if (!(v > 0)) return;

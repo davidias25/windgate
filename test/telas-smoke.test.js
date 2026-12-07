@@ -70,6 +70,18 @@ console.log('\nFinanceiro em 3 telas:');
   ok(!toasts.length, 'sem avisos de erro');
 }
 
+console.log('\nBaixa com comprovante (06/12 · Bloco 3):');
+{
+  const { H, W } = carregar(['fin.js'], banco());
+  let html = ''; H.modal = (t, corpo, pe) => { html = t + corpo + (pe || ''); return elemento(html); };
+  const l = H.db.fin.find(x => x._id === 'e');
+  let erro = null; try { H.darBaixa(l); } catch (e) { erro = e; }
+  ok(!erro && /Sem comprovante não há baixa/.test(html) && /id="bmais"/.test(html) && /data-k="idTransacao"/.test(html), 'Dar baixa pede comprovante (arquivo/link, ID, total do comprovante) e aceita vários' + (erro ? ' — ' + erro.stack.split('\n').slice(0, 3).join(' | ') : ''));
+  const t = H.tabelaLanc([l]);
+  ok(/data-bcomp="e"/.test(t) && /Baixar com comprovante/.test(t), 'botão "Baixar com comprovante" ao lado de "Dar baixa"');
+  ok(!W.realizado(l), 'abrir a baixa não grava nada');
+}
+
 console.log('\nTorres por função:');
 {
   ['samir', 'davi', 'ivina', 'matheus'].forEach(u => {

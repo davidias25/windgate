@@ -24,7 +24,9 @@
   const num = v => +v || 0;
   const txt = v => String(v == null ? '' : v).trim();
   const dig = v => String(v || '').replace(/\D/g, '');
-  const docOk = d => [11, 14].includes(dig(d).length);
+  /* 06/12 · 3.1: o Bradesco imprime o CNPJ com um zero a mais (058.762.606/0001-44): 15 dígitos com zero na frente viram 14. */
+  const doc = v => dig(v).replace(/^0(?=\d{14}$)/, '');
+  const docOk = d => [11, 14].includes(doc(d).length);
   const valorDe = l => num(l && l.valor);
   const dataBaixa = l => W.soData((l && (l.liquidadoEm || l.vencimento || l.data)) || '');
   const ultimoDia = mes => { const [a, m] = mes.split('-').map(Number); return mes + '-' + String(new Date(a, m, 0).getDate()).padStart(2, '0'); };
@@ -252,14 +254,14 @@
     const tipo = TIPOS_COMPROVANTE.includes(String(x.tipo || '').toLowerCase()) ? String(x.tipo).toLowerCase() : (x.tipo ? 'outro' : '');
     const conf = {}; Object.entries(x.confianca || {}).forEach(([k, v]) => { if (isFinite(+v)) conf[k] = Math.max(0, Math.min(1, +v)); });
     return { tipo, data: W.ehISO(x.data) ? W.soData(x.data) : '', valor: Math.abs(r2(String(x.valor == null ? '' : x.valor).replace(',', '.'))) || null,
-      banco: txt(x.banco), conta: txt(x.conta), pagador: { nome: txt(p.nome), documento: dig(p.documento || p.cnpj || p.cpf) },
-      favorecido: { nome: txt(f.nome), documento: dig(f.documento || f.cnpj || f.cpf), banco: txt(f.banco) },
+      banco: txt(x.banco), conta: txt(x.conta), pagador: { nome: txt(p.nome), documento: doc(p.documento || p.cnpj || p.cpf) },
+      favorecido: { nome: txt(f.nome), documento: doc(f.documento || f.cnpj || f.cpf), banco: txt(f.banco) }, agendamento: !!x.agendamento || /agendad/i.test(String(x.status || '') + ' ' + String(x.descricao || '')),
       idTransacao: txt(x.idTransacao), linhaDigitavel: dig(x.linhaDigitavel), descricao: txt(x.descricao).slice(0, 300), legenda: txt(x.legenda).slice(0, 120), confianca: conf };
   }
-  function empresaDoDoc(db, doc) {
-    const d = dig(doc); if (d.length < 8) return '';
+  function empresaDoDoc(db, documento) {
+    const d = doc(documento); if (d.length < 8) return '';
     const cn = Object.assign({ WindGate: '58762606000144' }, cfgFiscal(db).cnpjs || {});
-    const e = Object.entries(cn).find(([, c]) => dig(c) && (dig(c) === d || (d.length === 14 && dig(c).slice(0, 8) === d.slice(0, 8))));
+    const e = Object.entries(cn).find(([, c]) => doc(c) && (doc(c) === d || (d.length === 14 && doc(c).slice(0, 8) === d.slice(0, 8))));
     return e ? e[0] : '';
   }
   function empresaDoBanco(db, banco) {
@@ -282,7 +284,7 @@
   function duplicadoDe(db, lt, outro) {
     return (db.fin || []).find(l => l && l.comprovante && lt.idTransacao && l.comprovante.idTransacao === lt.idTransacao)
       || (lt.valor && lt.data ? (db.fin || []).find(l => l && W.realizado(l) && Math.abs(valorDe(l) - lt.valor) < 0.01 && dataBaixa(l) === lt.data
-        && (parecido(outro.nome, (l.contraparte || {}).nome) > 0 || (outro.documento && dig((l.contraparte || {}).documento) === outro.documento) || parecido(outro.nome, l.desc) > 0)) : null) || null;
+        && (parecido(outro.nome, (l.contraparte || {}).nome) > 0 || (outro.documento && doc((l.contraparte || {}).documento) === doc(outro.documento)) || parecido(outro.nome, l.desc) > 0)) : null) || null;
   }
 
   /**
@@ -310,7 +312,7 @@
       && (tipo === 'Receita') === W.ehReceita(l) && lt.valor && Math.abs(valorDe(l) - lt.valor) < 0.011
       && (!lt.data || Math.abs(W.diasEntre(W.vencDe(l), lt.data) || 0) <= 5) && (!empresa || (l.empresa || 'WindGate') === empresa))
       .map(l => { const cli = clienteDaOp(db, l.op); const sim = Math.max(parecido(outro.nome, l.desc), parecido(outro.nome, (l.contraparte || {}).nome), cli ? parecido(outro.nome, cli.empresa || cli.nome) : 0,
-        outro.documento && (dig((l.contraparte || {}).documento) === outro.documento || (cli && dig(cli.cnpj) === outro.documento)) ? 1 : 0);
+        outro.documento && (doc((l.contraparte || {}).documento) === outro.documento || (cli && doc(cli.cnpj) === outro.documento)) ? 1 : 0);
         return { l, sim, dias: Math.abs(W.diasEntre(W.vencDe(l), lt.data || W.vencDe(l)) || 0) }; })
       .sort((a, b) => (leg.op ? (b.l.op === leg.op) - (a.l.op === leg.op) : 0) || b.sim - a.sim || a.dias - b.dias);
     const alvo = cand.length === 1 ? cand[0] : (leg.op && cand.find(c => c.l.op === leg.op)) || cand.find(c => c.sim > 0);
@@ -329,7 +331,7 @@
     const textoTodo = [lt.descricao, outro.nome, lt.favorecido.nome, lt.pagador.nome].join(' ');
     let op = leg.op || opDoTexto(db, textoTodo);
     if (!op && outro.documento) {
-      const cli = (db.crm || []).find(c => c && dig(c.cnpj) === outro.documento);
+      const cli = (db.crm || []).find(c => c && doc(c.cnpj) === outro.documento);
       const ops = cli ? (db.ops || []).filter(x => x && x.cliente === (cli.empresa || cli.nome) && W.ativa(x)) : [];
       if (ops.length === 1) op = ops[0].id;
     }
@@ -356,11 +358,11 @@
     if (k.op && W.ehMae((db.ops || []).find(x => x && x.id === k.op))) return { erro: 'O contêiner não recebe lançamento: escolha a filha, ou use Pagamento do contêiner no Custeio dele.', codigo: 409 };
     if (!W.ehISO(k.data)) return { erro: 'Informe a data.', codigo: 400 };
     const outro = k.contraparte || {};
-    const dup = duplicadoDe(db, { idTransacao: txt((k.comprovante || {}).idTransacao) || lt.idTransacao, valor: r2(k.valor), data: W.soData(k.data) }, { nome: outro.nome, documento: dig(outro.documento) });
+    const dup = duplicadoDe(db, { idTransacao: txt((k.comprovante || {}).idTransacao) || lt.idTransacao, valor: r2(k.valor), data: W.soData(k.data) }, { nome: outro.nome, documento: doc(outro.documento) });
     if (dup && !(s.acao === 'baixa' && dup._id === s.alvoId && !W.realizado(dup))) return { erro: `Comprovante já lançado em ${W.dataBR(dataBaixa(dup))}: ${dup.desc || ''} (${W.fmtBRL(valorDe(dup))}).`, codigo: 409, duplicadoDe: dup._id };
     const comprovante = Object.assign({ link, tipo: lt.tipo, idTransacao: lt.idTransacao, linhaDigitavel: lt.linhaDigitavel, confianca: lt.confianca }, k.comprovante || {},
       { link, lidoPorIA: !!c.lidoPorIA, confirmadoPor: quem, confirmadoEm: agora });
-    const contraparte = { nome: txt(outro.nome), documento: dig(outro.documento), tipo: txt(outro.tipo) || (k.tipo === 'Receita' ? 'cliente' : 'fornecedor') };
+    const contraparte = { nome: txt(outro.nome), documento: doc(outro.documento), tipo: txt(outro.tipo) || (k.tipo === 'Receita' ? 'cliente' : 'fornecedor') };
     const reg = (l, acao) => (l.alteracoes || []).concat([{ em: agora, por: quem, acao }]);
     if (s.acao === 'baixa') {
       const atual = (db.fin || []).find(l => l && l._id === s.alvoId);
@@ -394,10 +396,10 @@
   /** Notas que podem cobrir um lançamento: mesmo CNPJ, valor igual ou parcela, até 30 dias, mesma operação.
       Parcela seguinte de uma nota já em parte vinculada (mesmo CNPJ e operação) vale fora dos 30 dias. */
   function sugerirNotas(db, l) {
-    const doc = dig((l.contraparte || {}).documento), d = dataBaixa(l), v = valorDe(l);
+    const docC = doc((l.contraparte || {}).documento), d = dataBaixa(l), v = valorDe(l);
     const usado = notaId => r2((db.fin || []).filter(x => x && x._id !== l._id).reduce((a, x) => a + (x.notas || []).filter(n => n && n.notaId === notaId).reduce((s, n) => s + num(n.valorVinculado), 0), 0));
     return (db.hubNotas || []).filter(n => n && (n.empresa || 'WindGate') === (l.empresa || 'WindGate') && !(l.notas || []).some(x => x && x.notaId === n._id)).map(n => {
-      const cnpj = doc && [dig(n.emitenteCnpj), dig(n.destCnpj)].includes(doc), mesmaOp = !!(l.op && n.op && l.op === n.op);
+      const cnpj = docC && [doc(n.emitenteCnpj), doc(n.destCnpj)].includes(docC), mesmaOp = !!(l.op && n.op && l.op === n.op);
       const dias = Math.abs(W.diasEntre(n.data, d) || 0), resta = r2(num(n.valor) - usado(n._id));
       const valorBate = Math.abs(num(n.valor) - v) < 0.01, parcela = v > 0 && v <= resta + 0.005;
       return { nota: n, cnpj, mesmaOp, dias, resta, valorBate, parcela, score: (cnpj ? 4 : 0) + (mesmaOp ? 3 : 0) + (valorBate ? 2 : parcela ? 1 : 0) - dias / 30 };
@@ -732,7 +734,159 @@
     return { ok: true };
   }
 
-  return { carteiraOps, lucroEmCarteira, emCarteira, caixaDoMes, indicadoresGestao, caixaMinimo, salvarCaixaMinimo, CAIXA_MINIMO_PADRAO, fimDoMes, caixaHoje, composicaoCaixa, TIPOS_CONTA, ehBanco, contasBancarias, migrarContas, movimentoDaChave, vincularGrupo, desvincularGrupo, vincularUm, sugestoesConciliacao, corrigirDataPagamento, mudarConta, MOTIVOS_SEM_NOTA, MOTIVO_EXIGE_OBS, motivosSemNota, NATUREZAS, naturezas, TIPOS_CONTRAPARTE, SEM_DOCUMENTO, TIPOS_COMPROVANTE,
+  /* =====================================================================
+     06/12 · BLOCO 3 — Comprovante na baixa
+     ===================================================================== */
+  /* 3.4 Contas de crédito (não são banco): o aporte entra como transferência, com comprovante; o consumo é custo normal
+     da operação e pede o documento (NF de entrada da operação na conta gráfica de ICMS; prestação de contas na Ágil). */
+  const ehContaCredito = c => !!c && (c.credito === true || /\(cr[eé]dito\)|conta gr[aá]fica|cr[eé]dito de numer[aá]rio/i.test(`${c.banco || ''} ${c.nome || ''}`));
+  const contasCredito = db => contasAtivas(db).filter(ehContaCredito);
+  const contaCreditoDe = (db, l) => (l && l.contaId ? contasCredito(db).find(c => c.id === l.contaId) : null) || null;
+  /** Saldo da conta de crédito: aportes realizados − consumos (realizados e, se pedido, os previstos já reservados). */
+  function saldoContaCredito(db, contaId, excetoId) {
+    let aportes = 0, consumos = 0;
+    (db.fin || []).forEach(l => {
+      if (!l || l.contaId !== contaId || l._id === excetoId || !W.realizado(l)) return;
+      if (W.ehReceita(l)) aportes += valorDe(l); else consumos += valorDe(l);
+    });
+    return { aportes: r2(aportes), consumos: r2(consumos), saldo: r2(aportes - consumos) };
+  }
+  const saldosContasCredito = db => contasCredito(db).map(c => Object.assign({ conta: c }, saldoContaCredito(db, c.id)));
+  const ehConsumoCredito = (db, l) => !!contaCreditoDe(db, l) && !W.ehReceita(l) && !W.transferencia(l);
+  /** Documento do consumo: NF vinculada, prestação de contas/nota de débito ou extrato da conta gráfica anexados. */
+  const temDocCredito = l => !!(l && (((l.notas || []).length) || (l.docCredito && (l.docCredito.link || l.docCredito.notaId))));
+
+  /* 3.6 Comprovantes do lançamento: lista nova (l.comprovantes); o antigo (l.comprovante / l.comp) continua valendo como está. */
+  function comprovantesDe(l) {
+    if (!l) return [];
+    if (Array.isArray(l.comprovantes) && l.comprovantes.length) return l.comprovantes;
+    const c = l.comprovante || null, link = l.comp || (c && c.link) || '';
+    return c || link ? [Object.assign({ legado: true, valor: valorDe(l), data: dataBaixa(l), link }, c || {})] : [];
+  }
+  const temComprovante = l => comprovantesDe(l).length > 0;
+  /**
+   * 3.2/3.3 Trava da baixa NOVA: sem comprovante não vira Realizado. Lançamento já realizado não é cobrado (nem listado).
+   * Consumo de conta de crédito pede o documento no lugar do comprovante e respeita o saldo.
+   */
+  function travaBaixa(db, l, extra) {
+    const x = extra || {};
+    if (!l || (x.jaRealizado != null ? x.jaRealizado : false)) return '';
+    if (ehConsumoCredito(db, l)) {
+      const c = contaCreditoDe(db, l), s = saldoContaCredito(db, c.id, l._id), v = num(x.valor != null ? x.valor : valorDe(l));
+      if (v > s.saldo + 0.005) return `Saldo insuficiente na ${c.nome || c.banco} (${W.fmtBRL(s.saldo)}): faça um novo aporte.`;
+      if (!temDocCredito(l) && !x.docCredito) return /gr[aá]fica/i.test(`${c.banco} ${c.nome}`) ? 'Vincule a NF de entrada da operação (ou anexe o extrato da conta gráfica) para consumir o crédito de ICMS.' : 'Anexe a prestação de contas ou a nota de débito da Ágil para consumir o crédito.';
+      return '';
+    }
+    const n = (x.comprovantes || []).length + (x.link ? 1 : 0);
+    return n || temComprovante(l) ? '' : 'Sem comprovante a baixa fica travada: anexe o comprovante (Pix, TED, linha do extrato ou contrato de câmbio).';
+  }
+  /** Quanto de um comprovante (idTransacao) já foi alocado em lançamentos. */
+  function alocadoDoComprovante(db, idTransacao, excetoLancId) {
+    const id = txt(idTransacao); if (!id) return 0;
+    return r2((db.fin || []).reduce((a, l) => a + (l && l._id !== excetoLancId ? comprovantesDe(l).filter(c => !c.legado && txt(c.idTransacao) === id).reduce((s, c) => s + num(c.valor), 0) : 0), 0));
+  }
+  /** Comprovante legado (lançamento antigo) com esse idTransacao: já usado numa baixa. */
+  const usadoEmBaixaAntiga = (db, id, exceto) => !!txt(id) && (db.fin || []).some(l => l && l._id !== exceto && l.comprovante && txt(l.comprovante.idTransacao) === txt(id) && !(l.comprovantes || []).length);
+  /**
+   * 3.6 Registra comprovantes num lançamento. Soma = valor → baixa total; menor → baixa parcial: o lançamento fica com o pago
+   * e o saldo vira um previsto novo (mesma operação, empresa, vencimento). Cada comprovante: { valor, data, contaId, idTransacao,
+   * obs, link, tipo, valorTotal }. Mesmo idTransacao só se repete enquanto houver saldo do comprovante (3.7).
+   */
+  function registrarComprovantes(db, lancId, novos, ctx) {
+    const c = ctx || {}, quem = c.quem || '', agora = c.agora || new Date().toISOString();
+    const l = (db.fin || []).find(x => x && x._id === lancId); if (!l) return { erro: 'Lançamento não encontrado.' };
+    if (W.realizado(l)) return { erro: 'Lançamento já baixado.' };
+    const cs = (novos || []).map(x => ({ id: x.id || W.novoId(), valor: r2(x.valor), data: W.soData(x.data || ''), contaId: txt(x.contaId), idTransacao: txt(x.idTransacao), obs: txt(x.obs).slice(0, 200),
+      link: txt(x.link), tipo: txt(x.tipo) || 'outro', valorTotal: x.valorTotal != null ? r2(x.valorTotal) : r2(x.valor), em: agora, por: quem, lidoPorIA: !!x.lidoPorIA }));
+    if (!cs.length) return { erro: 'Anexe ao menos um comprovante.' };
+    for (const k of cs) {
+      if (!(k.valor > 0)) return { erro: 'Informe o valor de cada comprovante.' };
+      if (!W.ehISO(k.data)) return { erro: 'Informe a data de cada comprovante.' };
+      if (k.idTransacao) {
+        if (usadoEmBaixaAntiga(db, k.idTransacao, l._id)) return { erro: `O comprovante ${k.idTransacao} já foi usado em outra baixa.` };
+        const ja = alocadoDoComprovante(db, k.idTransacao, null) + cs.filter(y => y !== k && y.idTransacao === k.idTransacao && cs.indexOf(y) < cs.indexOf(k)).reduce((a, y) => a + y.valor, 0);
+        if (ja + k.valor > k.valorTotal + 0.005) return { erro: `Alocar acima do valor do comprovante ${k.idTransacao}: saldo de ${W.fmtBRL(Math.max(0, k.valorTotal - ja))}.` };
+      }
+    }
+    const anteriores = (l.comprovantes || []).filter(x => !x.legado), soma = r2(anteriores.concat(cs).reduce((a, x) => a + x.valor, 0)), valor = valorDe(l);
+    if (soma > valor + 0.005 && !c.ajustarValor) return { erro: `Os comprovantes somam ${W.fmtBRL(soma)}, mais que o lançamento (${W.fmtBRL(valor)}). Use "Ajustar valor e dar baixa".`, maior: true };
+    const data = cs.concat(anteriores).map(x => x.data).sort().slice(-1)[0];
+    const reg = acao => { l.alteracoes = (l.alteracoes || []).concat([{ em: agora, por: quem, acao }]); };
+    l.comprovantes = anteriores.concat(cs);
+    if (cs[0].link && !l.comp) l.comp = cs[0].link;
+    if (!l.contaId && cs[0].contaId) l.contaId = cs[0].contaId;
+    if (soma > valor + 0.005) {   // Ajustar valor e dar baixa: o valor antigo fica no histórico.
+      reg(`valor ajustado de ${W.fmtBRL(valor)} para ${W.fmtBRL(soma)} pelo comprovante`);
+      l.valorAntesDoAjuste = valor; l.valor = soma; delete l.valorPrevisto;
+    }
+    if (soma >= valorDe(l) - 0.01) {
+      W.realizar(l, valorDe(l), data); l.baixaPor = quem; reg(`baixa com ${l.comprovantes.length} comprovante(s)`);
+      return { lanc: l, total: true, saldo: null };
+    }
+    // Baixa parcial: o pago fica neste lançamento; o saldo vira um previsto novo.
+    const saldo = r2(valor - soma), novo = Object.assign({}, JSON.parse(JSON.stringify(l)), { _id: c.novoId || W.novoId(), valor: saldo, status: 'Previsto', liquidadoEm: null, valorPago: null, valorPrevisto: null,
+      comprovantes: [], comp: '', comprovante: null, baixaPor: null, divididoDe: l._id, desc: String(l.desc || '').replace(/ — saldo$/, '') + ' — saldo', criadoEm: agora,
+      alteracoes: [{ em: agora, por: quem, acao: `saldo da baixa parcial de ${l._id}` }] });
+    delete novo.diferencaBaixa;
+    l.valor = soma; W.realizar(l, soma, data); l.valorPrevisto = null; delete l.diferencaBaixa; l.baixaPor = quem; l.baixaParcial = { valorOriginal: valor, saldo, saldoId: novo._id };
+    reg(`baixa parcial: ${W.fmtBRL(soma)} de ${W.fmtBRL(valor)}; saldo de ${W.fmtBRL(saldo)} em aberto`);
+    db.fin.unshift(novo);
+    return { lanc: l, total: false, saldo: novo };
+  }
+  /**
+   * 3.7 Um comprovante para vários lançamentos. alocacoes: [{ lancId, valor }]. A soma não passa do valor do comprovante;
+   * o que sobra fica de saldo do comprovante para alocar depois. Cada lançamento recebe a parte dele (total ou parcial).
+   */
+  function alocarComprovante(db, comp, alocacoes, ctx) {
+    const k = comp || {}, total = r2(k.valor), als = (alocacoes || []).filter(a => a && num(a.valor) > 0);
+    if (!(total > 0)) return { erro: 'Informe o valor do comprovante.' };
+    if (!als.length) return { erro: 'Escolha ao menos um lançamento.' };
+    const id = txt(k.idTransacao) || ('comp-' + W.novoId());
+    const ja = alocadoDoComprovante(db, id), soma = r2(als.reduce((a, x) => a + num(x.valor), 0));
+    if (ja + soma > total + 0.005) return { erro: ja ? `Este comprovante já tem ${W.fmtBRL(ja)} alocado: sobra ${W.fmtBRL(Math.max(0, total - ja))}.` : `As alocações somam ${W.fmtBRL(soma)}, acima do comprovante (${W.fmtBRL(total)}).` };
+    const out = [];
+    for (const a of als) {
+      const r = registrarComprovantes(db, a.lancId, [Object.assign({}, k, { valor: num(a.valor), valorTotal: total, idTransacao: id, obs: k.obs || `parte do comprovante ${id}` })], ctx);
+      if (r.erro) return { erro: r.erro, feitos: out };
+      out.push(r);
+    }
+    return { ok: true, resultados: out, alocado: r2(ja + soma), saldoComprovante: r2(total - ja - soma), idTransacao: id };
+  }
+  /** "parte do comprovante X: R$ y de R$ z" para mostrar em cada lançamento. */
+  const partesDeComprovante = l => comprovantesDe(l).filter(c => c.valorTotal && Math.abs(c.valorTotal - c.valor) > 0.005).map(c => `parte do comprovante ${c.idTransacao}: ${W.fmtBRL(c.valor)} de ${W.fmtBRL(c.valorTotal)}`);
+  /** 3.7 DUIMP: sugere a divisão do débito pelos tributos em aberto da operação (II, IPI, PIS, COFINS, Siscomex, AFRMM). CBS e IBS ainda não são cobrados. */
+  function sugerirDivisaoDuimp(db, op, valor) {
+    const abertos = (db.fin || []).filter(l => l && l.op === op && !W.realizado(l) && !W.ehReceita(l) && !W.transferencia(l)
+      && /\b(ii|ipi|pis|cofins|siscomex|afrmm|duimp|imposto|tributo)/i.test(`${l.desc || ''} ${l.categoria || ''}`) && !/\b(cbs|ibs)\b/i.test(`${l.desc || ''}`));
+    const als = abertos.map(l => ({ lancId: l._id, desc: l.desc || '', valor: valorDe(l) })), soma = r2(als.reduce((a, x) => a + x.valor, 0));
+    return { alocacoes: als, soma, bate: Math.abs(soma - num(valor)) < 0.01, sobra: r2(num(valor) - soma) };
+  }
+  /**
+   * 3.5 "Baixar com comprovante": a IA só confere. Tudo bate → baixa automática; algo diverge → nada é gravado e a tela
+   * oferece "Ajustar valor e dar baixa", "Baixa parcial" ou "Cancelar". Empresa errada, duplicado ou agendamento: bloqueia.
+   */
+  function conferirComprovanteBaixa(db, l, leitura) {
+    const lt = normalizarLeitura(leitura), emp = (l && l.empresa) || 'WindGate', rec = W.ehReceita(l), bloqueios = [], divergencias = [];
+    if (lt.agendamento) bloqueios.push('Comprovante de agendamento: só o pagamento efetivado dá baixa.');
+    const ladoNosso = rec ? lt.favorecido.documento : lt.pagador.documento, eNosso = empresaDoDoc(db, ladoNosso);
+    const outroLado = empresaDoDoc(db, rec ? lt.pagador.documento : lt.favorecido.documento);
+    if (eNosso && eNosso !== emp) bloqueios.push(`Empresa errada: o comprovante é da ${eNosso === 'JeT' ? 'JeT' : 'SF'} e o lançamento é da ${emp === 'JeT' ? 'JeT' : 'SF'}.`);
+    else if (!eNosso && outroLado === emp) bloqueios.push(`O CNPJ da ${emp === 'JeT' ? 'JeT' : 'SF'} está do lado errado: confira se é ${rec ? 'pagamento' : 'recebimento'}.`);
+    else if (!eNosso && ladoNosso) divergencias.push({ k: 'cnpj', msg: `CNPJ ${ladoNosso} não é da ${emp === 'JeT' ? 'JeT' : 'SF'}.` });
+    else if (!eNosso) divergencias.push({ k: 'cnpj', msg: `CNPJ da ${emp === 'JeT' ? 'JeT' : 'SF'} não lido no comprovante.` });
+    if (lt.idTransacao && (usadoEmBaixaAntiga(db, lt.idTransacao, l._id) || alocadoDoComprovante(db, lt.idTransacao, l._id) >= (lt.valor || 0) - 0.005 && alocadoDoComprovante(db, lt.idTransacao, l._id) > 0))
+      bloqueios.push(`Comprovante já usado em outra baixa (${lt.idTransacao}).`);
+    if (!lt.valor) divergencias.push({ k: 'valor', msg: 'Valor não lido.' });
+    else if (Math.abs(lt.valor - valorDe(l)) > 0.01) divergencias.push({ k: 'valor', msg: `Previsto ${W.fmtBRL(valorDe(l))} × comprovante ${W.fmtBRL(lt.valor)}.` });
+    if (!lt.data) divergencias.push({ k: 'data', msg: 'Data não lida.' });
+    else if (Math.abs(W.diasEntre(W.vencDe(l), lt.data) || 0) > 10) divergencias.push({ k: 'data', msg: `Data ${W.dataBR(lt.data)} a mais de 10 dias do vencimento (${W.dataBR(W.vencDe(l))}).` });
+    return { ok: !bloqueios.length && !divergencias.length, bloqueado: bloqueios.length > 0, bloqueios, divergencias, leitura: lt,
+      comprovante: { valor: lt.valor, data: lt.data, idTransacao: lt.idTransacao, tipo: lt.tipo, valorTotal: lt.valor, obs: lt.descricao ? lt.descricao.slice(0, 120) : '' } };
+  }
+
+  return { ehContaCredito, contasCredito, contaCreditoDe, saldoContaCredito, saldosContasCredito, ehConsumoCredito, temDocCredito, comprovantesDe, temComprovante, travaBaixa,
+    alocadoDoComprovante, registrarComprovantes, alocarComprovante, partesDeComprovante, sugerirDivisaoDuimp, conferirComprovanteBaixa, docSemZero: doc,
+    carteiraOps, lucroEmCarteira, emCarteira, caixaDoMes, indicadoresGestao, caixaMinimo, salvarCaixaMinimo, CAIXA_MINIMO_PADRAO, fimDoMes, caixaHoje, composicaoCaixa, TIPOS_CONTA, ehBanco, contasBancarias, migrarContas, movimentoDaChave, vincularGrupo, desvincularGrupo, vincularUm, sugestoesConciliacao, corrigirDataPagamento, mudarConta, MOTIVOS_SEM_NOTA, MOTIVO_EXIGE_OBS, motivosSemNota, NATUREZAS, naturezas, TIPOS_CONTRAPARTE, SEM_DOCUMENTO, TIPOS_COMPROVANTE,
     situacaoLanc: situacao, contraparteOk, notaOk, comprovanteOk, classificado, somaNotas, contasAtivas, contaDoLanc, saldosExtrato, parecido,
     normalizarLeitura, empresaDoDoc, sugerirComprovante, legendaDoComprovante, aplicarComprovante, sugerirNotas, casarTransferencias, fechamento, PENDENCIAS,
     notaTexto, COLUNAS_PACOTE, linhasPacote };

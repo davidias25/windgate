@@ -126,6 +126,73 @@ console.log('\nBloco 2 — Contêiner com espaço morto:');
   ok(perto(tot, 59000), 'Carteira: total do contêiner continua o dos lançamentos (R$ 59.000 no exemplo)');
 }
 
+console.log('\nBloco 3 — Comprovante na baixa:');
+{
+  const base = () => ({ ops: [{ id: 'OP23', status: 'logistica' }], hubPainel: { _fiscal: { cnpjs: { WindGate: '58762606000144', JeT: '11222333000181' }, contas: [
+    { id: 'san', empresa: 'WindGate', banco: 'Santander', nome: '4279', ativa: true },
+    { id: 'icms', empresa: 'WindGate', banco: 'Conta gráfica', nome: 'Conta gráfica ICMS AL (crédito)', ativa: true, tipo: 'outra' },
+    { id: 'agil', empresa: 'WindGate', banco: 'Ágil (crédito)', nome: 'Crédito de numerário na Ágil Aduaneira', ativa: true, tipo: 'outra' }] } }, fin: [] });
+  // Teste 5: CNPJ do Bradesco com 15 dígitos.
+  const db5 = base(), lt = W.normalizarLeitura({ pagador: { documento: '058.762.606/0001-44' }, favorecido: { documento: '012.345.678/0001-90' } });
+  ok(lt.pagador.documento === '58762606000144' && W.empresaDoDoc(db5, '058.762.606/0001-44') === 'WindGate', 'teste 5: CNPJ 058.762.606/0001-44 (Bradesco) é reconhecido como SF');
+  const sug = W.sugerirComprovante(db5, { tipo: 'pix', valor: 100, data: '2026-12-05', pagador: { nome: 'SF', documento: '058.762.606/0001-44' }, favorecido: { nome: 'Fornecedor', documento: '12345678000190' } });
+  ok(!sug.avisos.some(a => /CNPJ/.test(a)) && sug.campos.empresa === 'WindGate' && sug.campos.tipo === 'Despesa', 'sem aviso de CNPJ: sai da SF');
+
+  // Teste 6: baixa sem comprovante travada; antigos sem comprovante ficam como estão.
+  const db6 = base(); db6.fin.push({ _id: 'p1', op: 'OP23', tipo: 'Despesa', valor: 500, status: 'Previsto', vencimento: '2026-12-05', empresa: 'WindGate' }, { _id: 'old', op: 'OP23', tipo: 'Despesa', valor: 70, status: 'Realizado', liquidadoEm: '2026-10-01' });
+  ok(/Sem comprovante/.test(W.travaBaixa(db6, db6.fin[0])) && !W.travaBaixa(db6, db6.fin[0], { link: 'https://x/c.pdf' }), 'teste 6: sem comprovante a baixa trava; com o comprovante, libera');
+  ok(W.travaBaixa(db6, db6.fin[1], { jaRealizado: true }) === '' && !W.temComprovante(db6.fin[1]), 'lançamento antigo realizado sem comprovante: sem trava e sem cobrança');
+
+  // Teste 7: 20 mil com 2 × 10 mil = total; com 1 = parcial, saldo de 10 mil em aberto.
+  const db7 = base(); db7.fin.push({ _id: 'v20', op: 'OP23', tipo: 'Despesa', valor: 20000, status: 'Previsto', vencimento: '2026-12-05', empresa: 'WindGate', desc: 'Despachante' });
+  const r7 = W.registrarComprovantes(db7, 'v20', [{ valor: 10000, data: '2026-12-04', idTransacao: 'E1' }, { valor: 10000, data: '2026-12-05', idTransacao: 'E2' }], { quem: 'Davi' });
+  ok(r7.total && W.realizado(db7.fin[0]) && db7.fin[0].valor === 20000 && db7.fin[0].comprovantes.length === 2 && db7.fin.length === 1, 'teste 7: R$ 20 mil com 2 comprovantes de R$ 10 mil = baixa total');
+  const db7b = base(); db7b.fin.push({ _id: 'v20', op: 'OP23', tipo: 'Despesa', valor: 20000, status: 'Previsto', vencimento: '2026-12-05', empresa: 'WindGate', desc: 'Despachante' });
+  const r7b = W.registrarComprovantes(db7b, 'v20', [{ valor: 10000, data: '2026-12-04', idTransacao: 'E1' }], { quem: 'Davi' });
+  const pago = db7b.fin.find(l => l._id === 'v20');
+  ok(!r7b.total && W.realizado(pago) && pago.valor === 10000 && r7b.saldo.valor === 10000 && !W.realizado(r7b.saldo) && r7b.saldo.op === 'OP23' && r7b.saldo.vencimento === '2026-12-05', 'com 1: baixa parcial de R$ 10 mil e saldo de R$ 10 mil em aberto (mesma operação, empresa e data)');
+  const somaAntes = 20000, somaDepois = db7b.fin.reduce((a, l) => a + l.valor, 0);
+  ok(perto(somaAntes, somaDepois), 'a soma dos lançamentos não muda com a baixa parcial');
+
+  // Teste 8: DUIMP em 4 tributos.
+  const db8 = base(); ['II', 'IPI', 'PIS', 'COFINS'].forEach((t, i) => db8.fin.push({ _id: 't' + i, op: 'OP23', tipo: 'Despesa', valor: [1000, 500, 210, 965][i], status: 'Previsto', vencimento: '2026-12-05', empresa: 'WindGate', desc: t + ' — DUIMP', categoria: 'Imposto importação' }));
+  db8.fin.push({ _id: 'cbs', op: 'OP23', tipo: 'Despesa', valor: 90, status: 'Previsto', vencimento: '2026-12-05', empresa: 'WindGate', desc: 'CBS — DUIMP' });
+  const sd = W.sugerirDivisaoDuimp(db8, 'OP23', 2675);
+  ok(sd.alocacoes.length === 4 && sd.bate && !sd.alocacoes.some(a => a.lancId === 'cbs'), 'teste 8: a DUIMP é sugerida nos 4 tributos (CBS e IBS fora) e a soma confere');
+  ok(!!W.alocarComprovante(db8, { valor: 2675, data: '2026-12-05', idTransacao: 'DUIMP1' }, sd.alocacoes.map(a => ({ lancId: a.lancId, valor: a.valor + 1 }))).erro, 'alocar acima do valor do comprovante: bloqueado');
+  const al = W.alocarComprovante(db8, { valor: 2675, data: '2026-12-05', idTransacao: 'DUIMP1' }, sd.alocacoes, { quem: 'Davi' });
+  ok(al.ok && al.saldoComprovante === 0 && ['t0', 't1', 't2', 't3'].every(id => W.realizado(db8.fin.find(l => l._id === id))), 'alocado: os 4 tributos baixados');
+  ok(/parte do comprovante DUIMP1: R\$\s?1\.000,00 de R\$\s?2\.675,00/.test(W.partesDeComprovante(db8.fin.find(l => l._id === 't0'))[0] || ''), 'em cada lançamento: "parte do comprovante X: R$ y de R$ z"');
+  ok(!!W.alocarComprovante(db8, { valor: 2675, data: '2026-12-05', idTransacao: 'DUIMP1' }, [{ lancId: 'cbs', valor: 90 }]).erro, 'mesmo comprovante sem saldo: bloqueado');
+
+  // Teste 9: conta gráfica de ICMS.
+  const db9 = base(); db9.fin.push({ _id: 'ap', tipo: 'Receita', transf: true, categoria: 'Transferência', valor: 3710.98, status: 'Realizado', liquidadoEm: '2026-10-19', contaId: 'icms', comp: 'x' },
+    { _id: 'c1', op: 'OP23', tipo: 'Despesa', valor: 3284.41, status: 'Realizado', liquidadoEm: '2026-11-20', contaId: 'icms', notas: [{ notaId: 'nf104' }] },
+    { _id: 'c2', op: 'OP24', tipo: 'Despesa', valor: 500, status: 'Previsto', vencimento: '2026-12-10', contaId: 'icms', notas: [{ notaId: 'nf105' }] });
+  ok(perto(W.saldoContaCredito(db9, 'icms').saldo, 426.57), 'saldo da conta gráfica: 3.710,98 − 3.284,41 = R$ 426,57');
+  ok(/saldo insuficiente.*faça um novo aporte/i.test(W.travaBaixa(db9, db9.fin[2])), 'teste 9: consumo de R$ 500 acima do saldo: "saldo insuficiente: faça um novo aporte"');
+  db9.fin[2].valor = 400; ok(W.travaBaixa(db9, db9.fin[2]) === '', 'dentro do saldo e com a NF de entrada vinculada: consome sem comprovante bancário');
+  delete db9.fin[2].notas; ok(/NF de entrada/.test(W.travaBaixa(db9, db9.fin[2])), 'sem a NF de entrada: pede o documento');
+  ok(W.saldosContasCredito(db9).length === 2, 'as duas contas de crédito aparecem com saldo');
+
+  // 3.5 conferência pela IA
+  const db35 = base(); db35.fin.push({ _id: 'q', op: 'OP23', tipo: 'Despesa', valor: 1500, status: 'Previsto', vencimento: '2026-12-05', empresa: 'WindGate' });
+  const lei = { tipo: 'pix', valor: 1500, data: '2026-12-06', idTransacao: 'E99', pagador: { documento: '058.762.606/0001-44' }, favorecido: { documento: '12345678000190' } };
+  ok(W.conferirComprovanteBaixa(db35, db35.fin[0], lei).ok, '3.5: valor, CNPJ da SF do lado certo, data em até 10 dias e ID novo: baixa automática');
+  ok(W.conferirComprovanteBaixa(db35, db35.fin[0], Object.assign({}, lei, { valor: 1400 })).divergencias.some(d => d.k === 'valor'), 'valor diferente: mostra previsto × comprovante e não grava');
+  ok(W.conferirComprovanteBaixa(db35, db35.fin[0], Object.assign({}, lei, { pagador: { documento: '11222333000181' } })).bloqueado, 'empresa errada: bloqueado');
+  ok(W.conferirComprovanteBaixa(db35, db35.fin[0], Object.assign({}, lei, { agendamento: true })).bloqueado, 'agendamento nunca dá baixa');
+  W.registrarComprovantes(db35, 'q', [{ valor: 1500, data: '2026-12-06', idTransacao: 'E99' }]);
+  db35.fin.push({ _id: 'q2', op: 'OP23', tipo: 'Despesa', valor: 1500, status: 'Previsto', vencimento: '2026-12-05', empresa: 'WindGate' });
+  ok(W.conferirComprovanteBaixa(db35, db35.fin.find(l => l._id === 'q2'), lei).bloqueado, 'mesmo idTransacao em outra baixa: bloqueado');
+  // Pagamento do contêiner pela tela: sem comprovante não baixa; a migração antiga (sem exigeComprovante) segue igual.
+  const dbc = { quotes: {}, ops: [{ id: 'OP40', papel: 'mae', status: 'producao' }, { id: 'OP40.1', maeId: 'OP40', status: 'producao', m3: 10 }], fin: [] };
+  const sem = W.lancarPagamentoConteiner(dbc, 'OP40', { classe: 'frete', valor: 1000, data: '2026-12-06', exigeComprovante: true }, 'Davi');
+  ok(!sem.ok && /comprovante/.test(sem.msg) && !dbc.fin.length, 'pagamento do contêiner sem comprovante: travado, nada gravado');
+  ok(W.lancarPagamentoConteiner(dbc, 'OP40', { classe: 'frete', valor: 1000, data: '2026-12-06', exigeComprovante: true, comp: 'https://x/c.pdf' }, 'Davi').ok && dbc.fin[0].comp === 'https://x/c.pdf', 'com comprovante: lança na filha com o link');
+  ok(W.temComprovante({ comprovante: { tipo: 'extrato', valor: 10, data: '2026-12-06' } }), 'linha do extrato vale como comprovante (proposta da conciliação)');
+}
+
 console.log('\nBloco 4.6 — Classe de custo é campo; a descrição só sugere:');
 {
   const db = { ops: [{ id: 'OP7', status: 'transito' }], fin: [

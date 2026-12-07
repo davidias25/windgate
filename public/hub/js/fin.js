@@ -227,10 +227,10 @@
       ${lista.map(l => { const v = W.vencDe(l), venc = !W.realizado(l) && v < hoje;
         const sit = W.realizado(l) ? `<span class="pill ok">${W.ehReceita(l) ? 'Recebido' : 'Pago'} ${W.dataBR(l.liquidadoEm).slice(0, 5)}</span>` : venc ? '<span class="pill crit">Vencido</span>' : v === hoje ? '<span class="pill warn">Vence hoje</span>' : '<span class="pill info">Previsto</span>';
         const aut = contas ? '<td>' + (l.autorizadoEm ? `<span class="pill ok">Autorizado · ${esc(l.autorizadoPor || '')}</span>` : W.ehReceita(l) ? '<span class="note">—</span>' : aprova ? `<button class="btn sm blue" data-aut="${esc(l._id)}">Autorizar</button>` : '<span class="pill warn">Aguardando Samir</span>') + '</td>' : '';
-        return `<tr><td class="mono">${W.dataBR(v)}</td><td>${esc(l.desc || '—')}${l.recId ? ` <span class="note">(fixa ${l.recIdx}/${l.recTot})</span>` : ''}${l.categoria ? `<br><small class="note">${esc(l.categoria)}</small>` : ''}</td>
+        return `<tr><td class="mono">${W.dataBR(v)}</td><td>${esc(l.desc || '—')}${l.recId ? ` <span class="note">(fixa ${l.recIdx}/${l.recTot})</span>` : ''}${l.categoria ? `<br><small class="note">${esc(l.categoria)}</small>` : ''}${W.partesDeComprovante(l).map(t => `<br><small class="note">${esc(t)}</small>`).join('')}${l.baixaParcial ? `<br><small class="note">baixa parcial de ${W.fmtBRL(l.baixaParcial.valorOriginal)}</small>` : ''}</td>
           <td class="mono">${esc(l.op || '—')}</td><td>${esc(l.empresa || 'WindGate')}</td><td><span class="pill ${W.ehReceita(l) ? 'ok' : 'crit'}">${esc(l.tipo || 'Despesa')}</span></td>
           <td class="num"><b>${W.fmtBRL(l.valor)}</b></td><td>${sit}${W.realizado(l) ? (() => { const s = W.situacaoLanc(l), falta = [!s.classificado && 'classificação', !s.contraparte && 'contraparte', !s.nota && 'nota', !s.comprovante && 'comprovante'].filter(Boolean); return falta.length ? `<br><small class="note" title="Para o fechamento do trimestre">falta: ${falta.join(', ')}</small>` : ''; })() : ''}</td>${aut}
-          <td class="num" style="white-space:nowrap">${W.linkPerdido(l.comp) ? `<span class="pill crit" title="O arquivo ficou no disco do servidor e foi apagado numa publicação. Envie de novo.">comprovante perdido</span>` : l.comp ? `<a class="btn ghost sm" href="${esc(l.comp)}" target="_blank" rel="noopener">Comprovante</a>` : ''}${!W.realizado(l) ? `<button class="btn sm" data-baixa="${esc(l._id)}">Dar baixa</button>` : ''}<button class="btn ghost sm" data-ed="${esc(l._id)}">Editar</button></td></tr>`; }).join('')}
+          <td class="num" style="white-space:nowrap">${W.linkPerdido(l.comp) ? `<span class="pill crit" title="O arquivo ficou no disco do servidor e foi apagado numa publicação. Envie de novo.">comprovante perdido</span>` : l.comp ? `<a class="btn ghost sm" href="${esc(l.comp)}" target="_blank" rel="noopener">Comprovante</a>` : ''}${!W.realizado(l) ? `<button class="btn sm blue" data-bcomp="${esc(l._id)}" title="Envie o comprovante: a IA lê e o Hub confere antes de baixar">Baixar com comprovante</button><button class="btn sm" data-baixa="${esc(l._id)}">Dar baixa</button>` : ''}<button class="btn ghost sm" data-ed="${esc(l._id)}">Editar</button></td></tr>`; }).join('')}
     </tbody></table></div>`;
   }
   H.tabelaLanc = tabelaLanc;
@@ -239,6 +239,7 @@
     const achar = id => H.db.fin.find(l => l && l._id === id);
     el.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => editarLanc(achar(b.dataset.ed)));
     el.querySelectorAll('[data-baixa]').forEach(b => b.onclick = () => darBaixa(achar(b.dataset.baixa)));
+    el.querySelectorAll('[data-bcomp]').forEach(b => b.onclick = () => baixarComComprovante(achar(b.dataset.bcomp)));
     el.querySelectorAll('[data-aut]').forEach(b => b.onclick = () => {
       const l = achar(b.dataset.aut); if (!l) return H.render();
       l.autorizadoEm = new Date().toISOString(); l.autorizadoPor = H.nomeUsuario(H.userKey);
@@ -260,21 +261,133 @@
       const lb = mt.querySelector('#lbf'); if (lb) lb.onclick = () => { W.liberarFabrica(H.db, l._id, H.nomeUsuario(H.userKey)); H.salvar(); H.fecharModal(); darBaixa(H.db.fin.find(x => x && x._id === l._id)); };
       return;
     }
-    const m = H.modal(`${rec ? 'Receber' : 'Pagar'} · ${l.desc || l.op || ''}`, `<div class="fields">
-      <div class="f w2"><label class="lbl" for="bv">Valor ${rec ? 'recebido' : 'pago'} (R$)</label><input id="bv" type="number" step="0.01" value="${(+l.valor || 0).toFixed(2)}"></div>
-      <div class="f w2"><label class="lbl" for="bd">Data do pagamento</label><input id="bd" type="date" value="${W.hojeISO()}"></div>
-      <p class="note f w4">Previsto: ${W.fmtBRL(+l.valor || 0)}. Pago a mais vira juros/multa; a menos, desconto. A conciliação usa a data e o valor pagos.</p>
-      <div class="f w4"><label class="lbl" for="bc">Link do comprovante (opcional)</label><input id="bc" type="url" value="${esc(l.comp || '')}" placeholder="https://…"></div></div>
+    /* 06/12 · Bloco 3: consumo de conta de crédito (conta gráfica de ICMS, crédito na Ágil) não sai de banco: pede o documento e respeita o saldo. */
+    if (W.ehConsumoCredito(H.db, l)) return baixaCredito(l);
+    const contas = W.contasAtivas(H.db).filter(c => (c.empresa || 'WindGate') === (l.empresa || 'WindGate') && !W.ehContaCredito(c));
+    const linha = (i, v) => `<div class="fields" data-cp="${i}" style="border-top:1px solid var(--line);padding-top:8px;margin-top:8px">
+        <div class="f"><label class="lbl">Valor (R$)</label><input data-k="valor" type="number" step="0.01" value="${v != null ? (+v).toFixed(2) : ''}"></div>
+        <div class="f"><label class="lbl">Data</label><input data-k="data" type="date" value="${W.hojeISO()}"></div>
+        <div class="f w2"><label class="lbl">Arquivo do comprovante</label><input data-k="arquivo" type="file" accept=".pdf,image/*"></div>
+        <div class="f w2"><label class="lbl">ou link (Pix, TED, extrato, contrato de câmbio)</label><input data-k="link" type="url" placeholder="https://…" value="${i === 0 ? esc(l.comp || '') : ''}"></div>
+        <div class="f"><label class="lbl">ID da transação</label><input data-k="idTransacao" placeholder="end-to-end / autenticação"></div>
+        <div class="f"><label class="lbl">Valor total do comprovante</label><input data-k="valorTotal" type="number" step="0.01" placeholder="se pagou vários lançamentos"></div>
+        <div class="f w4"><label class="lbl">Observação</label><input data-k="obs" placeholder="referente a…"></div></div>`;
+    const m = H.modal(`${rec ? 'Receber' : 'Pagar'} · ${l.desc || l.op || ''}`, `<p class="note">Previsto: <b>${W.fmtBRL(+l.valor || 0)}</b>. <b>Sem comprovante não há baixa.</b> Vários comprovantes: a baixa é total quando a soma fecha o valor; com menos, a baixa é parcial e o saldo fica em aberto.</p>
+      <div class="fields" style="margin-top:6px"><div class="f w2"><label class="lbl" for="bcta">Conta</label><select id="bcta"><option value="">— conta de ${rec ? 'entrada' : 'saída'} —</option>${contas.map(c => `<option value="${esc(c.id)}" ${l.contaId === c.id ? 'selected' : ''}>${esc((c.empresa === 'JeT' ? 'JeT' : 'SF') + ' · ' + (c.banco || '') + ' ' + (c.nome || ''))}</option>`).join('')}</select></div></div>
+      <div id="bcps">${linha(0, +l.valor || 0)}</div>
+      <p style="margin-top:8px"><button class="btn sm" id="bmais" type="button">+ outro comprovante</button>${/duimp|imposto|tributo|\bii\b|\bipi\b/i.test(`${l.desc || ''} ${l.categoria || ''}`) && l.op ? ' <button class="btn sm" id="bduimp" type="button">Um comprovante da DUIMP para os tributos</button>' : ''}</p>
       ${!rec && !l.autorizadoEm ? '<p class="banner" style="margin-top:12px">Este pagamento ainda não foi autorizado pelo Samir.</p>' : ''}`,
       `<button class="btn" data-x>Cancelar</button><button class="btn blue" id="bok">Confirmar ${rec ? 'recebimento' : 'pagamento'}</button>`);
-    m.querySelector('#bok').onclick = () => {
+    let n = 1;
+    m.querySelector('#bmais').onclick = () => { m.querySelector('#bcps').insertAdjacentHTML('beforeend', linha(n++, null)); };
+    const bd = m.querySelector('#bduimp'); if (bd) bd.onclick = () => { H.fecharModal(); alocarDuimp(l); };
+    m.querySelector('#bok').onclick = async e => {
       l = H.db.fin.find(x => x && x._id === l._id);
       if (!l) { H.fecharModal(); H.toast('Este lançamento foi removido por outra pessoa. Nada foi gravado.'); H.render(); return; }
-      W.realizar(l, +m.querySelector('#bv').value, m.querySelector('#bd').value);
-      if (l.diferencaBaixa) H.toast(`Diferença de ${W.fmtBRL(l.diferencaBaixa.valor)} guardada como ${l.diferencaBaixa.tipo === 'juros' ? 'juros/multa' : 'desconto'}.`);
-      const c = m.querySelector('#bc').value.trim(); if (c) l.comp = c;
-      l.baixaPor = H.nomeUsuario(H.userKey);
-      H.salvar(); H.fecharModal(); H.toast(`${rec ? 'Recebimento' : 'Pagamento'} de <b>${W.fmtBRL(l.valor)}</b> registrado`); H.render();
+      const btn = e.target; btn.disabled = true;
+      try {
+        const cps = [];
+        for (const box of m.querySelectorAll('[data-cp]')) {
+          const g = k => box.querySelector(`[data-k="${k}"]`), arq = g('arquivo').files[0];
+          let link = g('link').value.trim(); if (arq) link = await subirArquivo(arq);
+          const valor = +g('valor').value || 0; if (!(valor > 0) && !link) continue;
+          cps.push({ valor, data: g('data').value, link, idTransacao: g('idTransacao').value.trim(), obs: g('obs').value.trim(), valorTotal: +g('valorTotal').value > 0 ? +g('valorTotal').value : valor, contaId: m.querySelector('#bcta').value, tipo: arq || link ? 'arquivo' : 'outro' });
+        }
+        if (!cps.length || cps.some(c => !c.link)) { btn.disabled = false; return H.toast('⛔ Anexe o comprovante (arquivo ou link) de cada valor: sem comprovante a baixa fica travada.'); }
+        aplicarComprovantes(l, cps, false, btn);
+      } catch (x) { btn.disabled = false; H.toast('Não consegui enviar o comprovante: ' + esc(x.message)); }
+    };
+  }
+  async function subirArquivo(f) {
+    const fd = new FormData(); fd.append('arquivo', f);
+    const r = await H.api('/api/upload', { method: 'POST', body: fd }); const j = await r.json().catch(() => ({}));
+    if (!j.success) throw new Error(j.message || 'falha no envio'); return H.linkDoUpload(j);
+  }
+  /** Grava os comprovantes (total, parcial ou com valor ajustado) e avisa. */
+  function aplicarComprovantes(l, cps, ajustar, btn) {
+    const quem = H.nomeUsuario(H.userKey), r = W.registrarComprovantes(H.db, l._id, cps, { quem, ajustarValor: !!ajustar });
+    if (r.erro) {
+      if (btn) btn.disabled = false;
+      if (r.maior) { const mm = H.modal('Comprovante maior que o lançamento', `<p>${esc(r.erro)}</p>`, '<button class="btn" data-x>Cancelar</button><button class="btn pri" id="ajv">Ajustar valor e dar baixa</button>');
+        mm.querySelector('#ajv').onclick = () => { H.fecharModal(); aplicarComprovantes(H.db.fin.find(x => x && x._id === l._id), cps, true); }; return; }
+      return H.toast('⛔ ' + esc(r.erro));
+    }
+    H.salvar(); H.fecharModal();
+    H.toast(r.total ? `Baixado: ${esc(r.lanc.desc || r.lanc.op || '')} — <b>${W.fmtBRL(r.lanc.valor)}</b> em ${W.dataBR(r.lanc.liquidadoEm).slice(0, 5)}` : `Baixa parcial de <b>${W.fmtBRL(r.lanc.valor)}</b>; saldo de <b>${W.fmtBRL(r.saldo.valor)}</b> continua em aberto.`);
+    H.render();
+  }
+  /** 3.7 Um comprovante da DUIMP para vários tributos: sugere a divisão pelos tributos em aberto (CBS e IBS fora). */
+  function alocarDuimp(l) {
+    const sug = W.sugerirDivisaoDuimp(H.db, l.op, 0);
+    const m = H.modal(`Comprovante da DUIMP · ${esc(l.op)}`, `<div class="fields"><div class="f"><label class="lbl" for="dv">Valor do comprovante (R$)</label><input id="dv" type="number" step="0.01" value="${sug.soma.toFixed(2)}"></div>
+      <div class="f"><label class="lbl" for="dd">Data</label><input id="dd" type="date" value="${W.hojeISO()}"></div><div class="f w2"><label class="lbl" for="di">ID da transação</label><input id="di"></div>
+      <div class="f w2"><label class="lbl" for="da">Arquivo</label><input id="da" type="file" accept=".pdf,image/*"></div><div class="f w2"><label class="lbl" for="dl">ou link</label><input id="dl" type="url"></div></div>
+      <div class="tw" style="margin-top:8px"><table class="mini"><thead><tr><th>Tributo</th><th class="num">Alocar (R$)</th></tr></thead><tbody>${sug.alocacoes.map(a => `<tr><td>${esc(a.desc)}</td><td class="num"><input class="inp" style="width:120px;text-align:right" data-al="${esc(a.lancId)}" type="number" step="0.01" value="${a.valor.toFixed(2)}"></td></tr>`).join('') || '<tr><td colspan="2" class="empty">Nenhum tributo em aberto nesta operação.</td></tr>'}</tbody></table></div>
+      <p class="note" id="dsoma" style="margin-top:6px"></p>`, '<button class="btn" data-x>Cancelar</button><button class="btn blue" id="dok">Alocar e dar baixa</button>');
+    const soma = () => { const s = [...m.querySelectorAll('[data-al]')].reduce((a, i) => a + (+i.value || 0), 0), v = +m.querySelector('#dv').value || 0; m.querySelector('#dsoma').innerHTML = `Alocado ${W.fmtBRL(s)} de ${W.fmtBRL(v)}${s > v + 0.005 ? ' — <b>acima do comprovante: bloqueado</b>' : v - s > 0.005 ? ` · sobra ${W.fmtBRL(v - s)} do comprovante para alocar depois` : ' · confere'}`; };
+    m.querySelectorAll('input').forEach(i => i.addEventListener('input', soma)); soma();
+    m.querySelector('#dok').onclick = async () => {
+      let link = m.querySelector('#dl').value.trim(); const arq = m.querySelector('#da').files[0];
+      try { if (arq) link = await subirArquivo(arq); } catch (x) { return H.toast('Não consegui enviar: ' + esc(x.message)); }
+      if (!link) return H.toast('⛔ Anexe o comprovante da DUIMP.');
+      const als = [...m.querySelectorAll('[data-al]')].map(i => ({ lancId: i.dataset.al, valor: +i.value || 0 }));
+      const r = W.alocarComprovante(H.db, { valor: +m.querySelector('#dv').value, data: m.querySelector('#dd').value, idTransacao: m.querySelector('#di').value.trim(), link, tipo: 'extrato' }, als, { quem: H.nomeUsuario(H.userKey) });
+      if (r.erro) return H.toast('⛔ ' + esc(r.erro));
+      H.salvar(); H.fecharModal(); H.toast(`Comprovante alocado em ${r.resultados.length} tributo(s)${r.saldoComprovante > 0.005 ? `; sobra ${W.fmtBRL(r.saldoComprovante)} para alocar` : ''}.`); H.render();
+    };
+  }
+  /** 3.4 Consumo de conta de crédito: documento no lugar do comprovante bancário, dentro do saldo. */
+  function baixaCredito(l) {
+    const c = W.contaCreditoDe(H.db, l), s = W.saldoContaCredito(H.db, c.id, l._id), icms = /gr[aá]fica/i.test(`${c.banco} ${c.nome}`);
+    const m = H.modal(`Consumir crédito · ${esc(c.nome || c.banco)}`, `<p>Saldo da conta: <b>${W.fmtBRL(s.saldo)}</b> (aportes ${W.fmtBRL(s.aportes)} − consumos ${W.fmtBRL(s.consumos)}).</p>
+      <div class="fields" style="margin-top:8px"><div class="f"><label class="lbl" for="kv">Valor (R$)</label><input id="kv" type="number" step="0.01" value="${(+l.valor || 0).toFixed(2)}"></div><div class="f"><label class="lbl" for="kd">Data</label><input id="kd" type="date" value="${W.hojeISO()}"></div>
+      <div class="f w2"><label class="lbl" for="ka">${icms ? 'Extrato da conta gráfica ou valor apurado pela Gil (opcional se a NF de entrada estiver vinculada)' : 'Prestação de contas ou nota de débito da Ágil'}</label><input id="ka" type="file" accept=".pdf,image/*"></div>
+      <div class="f w4"><label class="lbl" for="kl">ou link do documento</label><input id="kl" type="url"></div></div>
+      ${icms ? `<p class="note" style="margin-top:6px">${(l.notas || []).length ? '✓ NF de entrada vinculada.' : 'Vincule a NF de entrada da operação em <b>Editar → Dados fiscais</b>, ou anexe o extrato da conta gráfica.'}</p>` : ''}`,
+      '<button class="btn" data-x>Cancelar</button><button class="btn blue" id="kok">Consumir</button>');
+    m.querySelector('#kok').onclick = async () => {
+      let link = m.querySelector('#kl').value.trim(); const arq = m.querySelector('#ka').files[0];
+      try { if (arq) link = await subirArquivo(arq); } catch (x) { return H.toast('Não consegui enviar: ' + esc(x.message)); }
+      const v = +m.querySelector('#kv').value || 0, trava = W.travaBaixa(H.db, l, { valor: v, docCredito: link || null });
+      if (trava) return H.toast('⛔ ' + esc(trava));
+      const x = H.db.fin.find(y => y && y._id === l._id); if (!x) return H.fecharModal();
+      if (link) x.docCredito = { link, em: new Date().toISOString(), por: H.nomeUsuario(H.userKey) };
+      W.realizar(x, v, m.querySelector('#kd').value); x.baixaPor = H.nomeUsuario(H.userKey);
+      x.alteracoes = (x.alteracoes || []).concat([{ em: new Date().toISOString(), por: x.baixaPor, acao: `consumo de crédito (${c.nome || c.banco})` }]);
+      H.salvar(); H.fecharModal(); H.toast(`Crédito consumido: <b>${W.fmtBRL(v)}</b>. Saldo: ${W.fmtBRL(W.saldoContaCredito(H.db, c.id).saldo)}.`); H.render();
+    };
+  }
+  /** 3.5 "Baixar com comprovante": envia o arquivo, a IA lê e o Hub confere. Tudo bate → baixa; senão, 3 opções. */
+  function baixarComComprovante(l) {
+    if (!l) return;
+    if (W.ehConsumoCredito(H.db, l)) return baixaCredito(l);
+    const m = H.modal(`Baixar com comprovante · ${esc(l.desc || l.op || '')}`, `<p class="note">Previsto ${W.fmtBRL(+l.valor || 0)}, vencimento ${W.dataBR(W.vencDe(l))}. A IA lê o comprovante e o Hub confere valor, CNPJ, data, ID e se não é agendamento.</p>
+      <div class="fields" style="margin-top:8px"><div class="f w4"><label class="lbl" for="kc">Comprovante (PDF ou imagem)</label><input id="kc" type="file" accept=".pdf,image/*"></div></div><p class="note" id="kst"></p>`,
+      '<button class="btn" data-x>Cancelar</button><button class="btn blue" id="kler">Ler e conferir</button>');
+    m.querySelector('#kler').onclick = async e => {
+      const f = m.querySelector('#kc').files[0]; if (!f) return H.toast('Escolha o comprovante.');
+      e.target.disabled = true; const st = m.querySelector('#kst'); st.textContent = 'Enviando e lendo…';
+      try {
+        const link = await subirArquivo(f);
+        const b64 = await new Promise((ok, erro) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1] || ''); fr.onerror = erro; fr.readAsDataURL(f); });
+        const r = await H.api('/api/ia/comprovante', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ arquivo: { nome: f.name, mime: f.type || 'application/pdf', base64: b64 }, empresa: l.empresa || 'WindGate' }) });
+        const j = await r.json().catch(() => ({}));
+        if (!j.success) { H.fecharModal(); H.toast(esc(j.message || 'Não consegui ler: use Dar baixa e preencha à mão.')); return darBaixa(l); }
+        const cf = W.conferirComprovanteBaixa(H.db, H.db.fin.find(x => x && x._id === l._id), j.sugestao.leitura);
+        const cp = Object.assign({}, cf.comprovante, { link, lidoPorIA: true, contaId: l.contaId || '' });
+        H.fecharModal();
+        if (cf.bloqueado) return H.modal('Baixa bloqueada', `<p>${cf.bloqueios.map(esc).join('<br>')}</p><p class="note" style="margin-top:6px">Nada foi gravado.</p>`, '<button class="btn" data-x>Fechar</button>');
+        if (cf.ok) return aplicarComprovantes(l, [cp], false);
+        const md = H.modal('Comprovante não confere', `<p>Nada foi gravado.</p><div class="list" style="margin-top:8px">${cf.divergencias.map(d => `<div class="row"><span>⚠ ${esc(d.msg)}</span></div>`).join('')}</div>
+          <p class="note" style="margin-top:8px">Previsto ${W.fmtBRL(+l.valor || 0)} em ${W.dataBR(W.vencDe(l))} × comprovante ${cf.leitura.valor ? W.fmtBRL(cf.leitura.valor) : '—'} em ${cf.leitura.data ? W.dataBR(cf.leitura.data) : '—'}.</p>`,
+          `<button class="btn" data-x>Cancelar</button>${cf.leitura.valor && cf.leitura.data && cf.leitura.valor < (+l.valor || 0) ? '<button class="btn" id="kpar">Baixa parcial</button>' : ''}${cf.leitura.valor && cf.leitura.data ? '<button class="btn pri" id="kaj">Ajustar valor e dar baixa</button>' : ''}`);
+        const par = md.querySelector('#kpar'); if (par) par.onclick = () => aplicarComprovantes(l, [cp], false);
+        const aj = md.querySelector('#kaj'); if (aj) aj.onclick = () => {
+          const x = H.db.fin.find(y => y && y._id === l._id); if (!x) return H.fecharModal();
+          if (cp.valor < (+x.valor || 0)) { x.alteracoes = (x.alteracoes || []).concat([{ em: new Date().toISOString(), por: H.nomeUsuario(H.userKey), acao: `valor ajustado de ${W.fmtBRL(x.valor)} para ${W.fmtBRL(cp.valor)} pelo comprovante` }]); x.valorAntesDoAjuste = x.valor; x.valor = cp.valor; }
+          aplicarComprovantes(x, [cp], true);
+        };
+      } catch (x) { e.target.disabled = false; st.textContent = ''; H.toast('Não consegui enviar: ' + esc(x.message)); }
     };
   }
 
@@ -347,6 +460,11 @@
       const classe = m.querySelector('#ecl').value;
       if (W.exigeClasse && W.exigeClasse(H.db, campos)) { if (!classe) return H.toast('Escolha a <b>classe de custo</b>: despesa de operação precisa dela (a descrição só sugere).'); campos.custo = classe; }
       else if (classe && campos.tipo === 'Despesa') campos.custo = classe;
+      /* 06/12 · 3.2: virar Realizado pelo Editar também exige comprovante (baixa antiga já realizada não é cobrada). */
+      if (status === 'Realizado') {
+        const trava = W.travaBaixa(H.db, Object.assign({}, l || {}, campos, { _id: l && l._id }), { jaRealizado: !!(l && W.realizado(l)), valor: pago > 0 ? pago : valor, link: campos.comp || null, docCredito: campos.comp || null });
+        if (trava) return H.toast('⛔ ' + esc(trava));
+      }
       /* Realizado: o valor do lançamento é o pago; o previsto e a diferença ficam guardados. */
       if (status === 'Realizado') { const pg = pago > 0 ? pago : valor, dif = Math.round((pg - valor) * 100) / 100; Object.assign(campos, { valor: pg, valorPago: pg, valorPrevisto: Math.abs(dif) >= 0.005 ? valor : null, diferencaBaixa: Math.abs(dif) >= 0.005 ? { tipo: dif > 0 ? 'juros' : 'desconto', valor: Math.abs(dif) } : null }); }
       else Object.assign(campos, { valorPago: null, valorPrevisto: null, diferencaBaixa: null });

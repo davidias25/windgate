@@ -169,9 +169,12 @@
     const pg = el.querySelector('#pgct'); if (pg) pg.onclick = () => {
       const m = H.modal('Pagamento do contêiner', `<div class="fields"><div class="f"><label class="lbl" for="pgc">Classe</label><select id="pgc">${W.CLASSES.filter(([k]) => !['cambio', 'outros'].includes(k)).map(([k, t]) => `<option value="${k}" ${k === 'frete' ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
         <div class="f"><label class="lbl" for="pgv">Valor (R$)</label><input id="pgv" inputmode="decimal"></div><div class="f"><label class="lbl" for="pgd">Data do pagamento</label><input id="pgd" type="date" value="${hoje()}"></div>
-        <div class="f w4"><label class="lbl" for="pgt">Descrição</label><input id="pgt" placeholder="Ex.: frete real, DI, despachante"></div></div><p class="note">Divide entre as filhas pela regra do rateio. Nada fica lançado na mãe.</p>`, '<button class="btn" data-x>Cancelar</button><button class="btn blue" id="pgok">Lançar</button>');
-      m.querySelector('#pgok').onclick = () => {
-        const r = W.lancarPagamentoConteiner(H.db, o.id, { classe: val(m, '#pgc'), valor: numIn(m, '#pgv'), data: val(m, '#pgd'), desc: val(m, '#pgt') }, eu());
+        <div class="f w4"><label class="lbl" for="pgt">Descrição</label><input id="pgt" placeholder="Ex.: frete real, DI, despachante"></div>
+        <div class="f w2"><label class="lbl" for="pga">Comprovante (obrigatório)</label><input id="pga" type="file" accept=".pdf,image/*"></div><div class="f w2"><label class="lbl" for="pgl">ou link</label><input id="pgl" type="url"></div></div><p class="note">Divide entre as filhas pela regra do rateio. Nada fica lançado na mãe.</p>`, '<button class="btn" data-x>Cancelar</button><button class="btn blue" id="pgok">Lançar</button>');
+      m.querySelector('#pgok').onclick = async () => {
+        let comp = val(m, '#pgl').trim(); const arq = m.querySelector('#pga').files[0];
+        if (arq) { try { const fd = new FormData(); fd.append('arquivo', arq); const j = await (await H.api('/api/upload', { method: 'POST', body: fd })).json(); comp = H.linkDoUpload(j); } catch (x) { return H.toast('Não consegui enviar o comprovante: ' + esc(x.message)); } }
+        const r = W.lancarPagamentoConteiner(H.db, o.id, { classe: val(m, '#pgc'), valor: numIn(m, '#pgv'), data: val(m, '#pgd'), desc: val(m, '#pgt'), comp, exigeComprovante: true }, eu());
         if (!r.ok) return H.toast(esc(r.msg));
         H.salvar(); H.fecharModal(); H.toast(`Lançado em ${r.lancamentos.length} filha(s).`); H.render();
       };
