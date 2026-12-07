@@ -56,7 +56,17 @@
     const c = classesDoTexto(l.desc || l.descricao || '');
     return c.length > 1 ? c : [];
   };
-  /** Classe de custo de um lançamento: o campo `custo` vence; sem ele, a descrição decide. */
+  /* 06/12 · 4.6: a classe é um campo do lançamento, obrigatório em despesa de operação. A descrição só SUGERE.
+     Lançamento antigo sem classe continua contando pela sugestão (nada muda sozinho), mas aparece como "sem classe". */
+  const temClasse = l => !!(l && l.custo && CLASSE_ROTULO[l.custo]);
+  function sugerirClasse(l) {
+    const desc = (l && (l.desc || l.descricao)) || '', c = classesDoTexto(desc + ' ' + ((l && l.categoria) || ''));
+    return c[0] || (/d+s*%/.test(String(desc)) ? 'fob' : '');
+  }
+  /** Despesa de operação (não receita, não transferência, não da empresa): precisa de classe. */
+  const exigeClasse = (db, l) => !!l && !W.ehReceita(l) && !(W.transferencia && W.transferencia(l)) && !!l.op && l.op !== 'WindGate' && (db.ops || []).some(o => o && o.id === l.op);
+  const semClasseNaOp = (db, opId) => (db.fin || []).filter(l => l && l.op === opId && exigeClasse(db, l) && !temClasse(l));
+  /** Classe de custo de um lançamento: o campo `custo`; sem ele (lançamento antigo), a sugestão da descrição. */
   function classeDe(l) {
     if (l && l.custo && CLASSE_ROTULO[l.custo]) return l.custo;
     const desc = (l && (l.desc || l.descricao)) || '';
@@ -727,7 +737,7 @@ Modelo para revisão jurídica antes da assinatura.`;
     return out.sort((a, b) => b.nivel - a.nivel);
   }
 
-  return { lancBloqueadoNaMae, diagnosticoMae, repararMae, partesDoPagamento, lancarPagamentoConteiner, cenariosCaixa, CENARIOS_CAIXA, CRITERIOS_MAE, RATEIO_MAE_PADRAO, ratearCentavos, rateioDaMae, partesFabrica, alocarFabrica, definirRateioMae, definirAlocacaoFabrica, custeioConsolidado, coberturaFabrica, travaFabrica, liberarFabrica, classesDoTexto, classesAmbiguas, dividirLancamento, capacidadeDoTipo, medidasFilha, ocupacaoDaMae, numDuimp, retratoDuimp, opsDaDuimp, duimpDaOp, impostosFederais, MODALIDADES, modalidadeDe, CLASSES, CLASSE_ROTULO, classeDe, custoCotacao, cotacaoDaOp, custeioOp, cambioOp, aprovarPrevisto, exposicaoCambio,
+  return { temClasse, sugerirClasse, exigeClasse, semClasseNaOp, lancBloqueadoNaMae, diagnosticoMae, repararMae, partesDoPagamento, lancarPagamentoConteiner, cenariosCaixa, CENARIOS_CAIXA, CRITERIOS_MAE, RATEIO_MAE_PADRAO, ratearCentavos, rateioDaMae, partesFabrica, alocarFabrica, definirRateioMae, definirAlocacaoFabrica, custeioConsolidado, coberturaFabrica, travaFabrica, liberarFabrica, classesDoTexto, classesAmbiguas, dividirLancamento, capacidadeDoTipo, medidasFilha, ocupacaoDaMae, numDuimp, retratoDuimp, opsDaDuimp, duimpDaOp, impostosFederais, MODALIDADES, modalidadeDe, CLASSES, CLASSE_ROTULO, classeDe, custoCotacao, cotacaoDaOp, custeioOp, cambioOp, aprovarPrevisto, exposicaoCambio,
     FREE_TIME_PADRAO, freeTimeDe, relogioConteiner, conteineres, contaCorrente, creditoClientes,
     REGRAS_TRIBUTARIAS, regrasTributarias, tributosNaData, avisosTributarios, simularTransicao,
     COMPLIANCE_TIPOS, complianceVencendo, contratoDaOp, modeloContrato, marcos, excecoes };

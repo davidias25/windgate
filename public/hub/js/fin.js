@@ -290,6 +290,7 @@
       <div class="f w2"><label class="lbl" for="eo">Operação</label><select id="eo"><option value="WindGate">Sem operação (despesa da empresa)</option>${ops.map(o => `<option ${sel(d.op, o)}>${esc(o)}</option>`).join('')}</select></div>
       <div class="f w2"><label class="lbl" for="ec">Categoria</label><select id="ec">${CATEGORIAS.map(c => `<option value="${esc(c)}" ${sel(d.categoria || '', c)}>${esc(c || 'Sem categoria')}</option>`).join('')}</select></div>
       <div class="f w4"><label class="lbl" for="ex">Descrição interna</label><input id="ex" value="${esc(d.desc || '')}"></div>
+      <div class="f w2" data-classe><label class="lbl" for="ecl">Classe de custo <small class="note">(obrigatória em despesa de operação)</small></label><select id="ecl"><option value="">— escolha —</option>${(W.CLASSES || []).map(([k, r]) => `<option value="${k}" ${d.custo === k ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select><small class="note" id="eclsug"></small></div>
       ${(d.tipo || 'Despesa') === 'Receita' || novo ? `<div class="f w4"><label class="lbl" for="exc">Descrição para o cliente (desembolso e portal)</label><input id="exc" value="${esc(d.descCliente || '')}" placeholder="Vazio: nº da parcela, pela ordem"></div>
         <div class="f w4"><label class="lbl" for="exs">Linha de apoio para o cliente (opcional)</label><input id="exs" value="${esc(d.subCliente || '')}" placeholder="ex.: Embarque previsto 25/11/2026 · transit time 45 dias"></div>
         <div class="f w4"><label class="lbl" for="exl">O que este pagamento libera (aviso do próximo pagamento)</label><input id="exl" value="${esc(d.liberaCliente || '')}" placeholder="Vazio: texto padrão da parcela"></div>` : ''}
@@ -308,6 +309,15 @@
       m.querySelector('#ebdif').textContent = real() && v && p && Math.abs(dif) >= 0.005 ? (dif > 0 ? 'juros/multa de ' : 'desconto de ') + W.fmtBRL(Math.abs(dif)) + ' sobre o previsto' : ''; };
     ['#es', '#ev', '#ebv'].forEach(s => m.querySelector(s).addEventListener('input', mostrarReal)); m.querySelector('#es').addEventListener('change', () => { if (real() && !m.querySelector('#ebd').value) m.querySelector('#ebd').value = W.hojeISO(); if (real() && !m.querySelector('#ebv').value) m.querySelector('#ebv').value = m.querySelector('#ev').value; mostrarReal(); });
     mostrarReal();
+    /* 06/12 · 4.6: classe de custo só em despesa de operação. A descrição sugere; quem lança escolhe. */
+    const opDe = () => m.querySelector('#eo').value, ehOpReal = () => (H.db.ops || []).some(o => o && o.id === opDe());
+    const mostrarClasse = () => {
+      const vis = m.querySelector('#et').value === 'Despesa' && ehOpReal(); m.querySelector('[data-classe]').style.display = vis ? '' : 'none';
+      const sug = W.sugerirClasse ? W.sugerirClasse({ desc: m.querySelector('#ex').value, categoria: m.querySelector('#ec').value }) : '', el = m.querySelector('#eclsug');
+      el.innerHTML = vis && sug && m.querySelector('#ecl').value !== sug ? `sugestão pela descrição: <a href="#" data-usa="${sug}">${esc(W.CLASSE_ROTULO[sug])}</a>` : '';
+      const a = el.querySelector('[data-usa]'); if (a) a.onclick = e => { e.preventDefault(); m.querySelector('#ecl').value = a.dataset.usa; mostrarClasse(); };
+    };
+    ['#et', '#eo', '#ec', '#ecl'].forEach(s => m.querySelector(s).addEventListener('change', mostrarClasse)); m.querySelector('#ex').addEventListener('input', mostrarClasse); mostrarClasse();
     // Quem só lança não altera o que outra pessoa já baixou: só anexa o comprovante.
     const restrito = !novo && !H.pode('fin.excluir') && W.realizado(l) && l.por !== H.nomeUsuario(H.userKey);
     const fisc = ligarFiscal(m, d);
@@ -334,6 +344,9 @@
         op: m.querySelector('#eo').value || 'WindGate', categoria: m.querySelector('#ec').value, desc: m.querySelector('#ex').value.trim(), descCliente: m.querySelector('#exc') ? m.querySelector('#exc').value.trim() : (l && l.descCliente) || '', subCliente: m.querySelector('#exs') ? m.querySelector('#exs').value.trim() : (l && l.subCliente) || '', liberaCliente: m.querySelector('#exl') ? m.querySelector('#exl').value.trim() : (l && l.liberaCliente) || '', status,
         comp: m.querySelector('#ecp').value.trim(), contaId: m.querySelector('#eac').value || '', liquidadoEm: status === 'Realizado' ? (dataPg || (l && l.liquidadoEm) || venc) : null };
       if (campos.contaId !== ((l && l.contaId) || '')) campos.contaAutomatica = false;
+      const classe = m.querySelector('#ecl').value;
+      if (W.exigeClasse && W.exigeClasse(H.db, campos)) { if (!classe) return H.toast('Escolha a <b>classe de custo</b>: despesa de operação precisa dela (a descrição só sugere).'); campos.custo = classe; }
+      else if (classe && campos.tipo === 'Despesa') campos.custo = classe;
       /* Realizado: o valor do lançamento é o pago; o previsto e a diferença ficam guardados. */
       if (status === 'Realizado') { const pg = pago > 0 ? pago : valor, dif = Math.round((pg - valor) * 100) / 100; Object.assign(campos, { valor: pg, valorPago: pg, valorPrevisto: Math.abs(dif) >= 0.005 ? valor : null, diferencaBaixa: Math.abs(dif) >= 0.005 ? { tipo: dif > 0 ? 'juros' : 'desconto', valor: Math.abs(dif) } : null }); }
       else Object.assign(campos, { valorPago: null, valorPrevisto: null, diferencaBaixa: null });

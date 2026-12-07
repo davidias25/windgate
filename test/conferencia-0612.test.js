@@ -85,5 +85,20 @@ console.log('\nBloco 4.1 — PTAX automática (antes das 13h, a do dia útil ant
   ok(!cb.atualizarBanco(dm, cb.interpretar(serie, br('2026-12-07', 16))) && dm.ptax.manual, 'PTAX manual informada depois da cotação oficial não é sobrescrita');
 }
 
+console.log('\nBloco 4.6 — Classe de custo é campo; a descrição só sugere:');
+{
+  const db = { ops: [{ id: 'OP7', status: 'transito' }], fin: [
+    { _id: 'a', op: 'OP7', tipo: 'Despesa', valor: 900, desc: 'Frete internacional (inclui DIFAL do agente)' },
+    { _id: 'b', op: 'OP7', tipo: 'Despesa', valor: 300, desc: 'Despachante', custo: 'porto' },
+    { _id: 'c', op: 'OP7', tipo: 'Receita', valor: 5000, desc: 'Parcela 1' },
+    { _id: 'd', op: 'WindGate', tipo: 'Despesa', valor: 50, desc: 'Café' }] };
+  ok(W.exigeClasse(db, db.fin[0]) && !W.exigeClasse(db, db.fin[2]) && !W.exigeClasse(db, db.fin[3]), 'obrigatória só em despesa de operação (não em receita nem em despesa da empresa)');
+  ok(W.sugerirClasse(db.fin[0]) === 'impVenda' && !W.temClasse(db.fin[0]), 'a descrição só sugere (aqui sugeriria "imposto de venda" por citar DIFAL) — o lançamento continua sem classe');
+  const sc = W.semClasseNaOp(db, 'OP7');
+  ok(sc.length === 1 && sc[0]._id === 'a', 'aviso na operação: 1 lançamento sem classe');
+  db.fin[0].custo = 'frete';
+  ok(W.classeDe(db.fin[0]) === 'frete' && !W.semClasseNaOp(db, 'OP7').length, 'escolhida a classe, ela decide (frete inteiro no frete) e o aviso some');
+}
+
 console.log(`\n${passou} verificações passaram, ${falhou} falharam.`);
 process.exit(falhou ? 1 : 0);
