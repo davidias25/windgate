@@ -150,7 +150,7 @@ const perto = (a, b, t) => Math.abs(a - b) < (t || 0.01);
   console.log('\nServiços: PTAX, ShipsGo, bancos, portais, MCP:');
   const cambio = require('../src/services/cambio.service'); cambio._reset();
   let urlBCB = '';
-  const px = await cambio.ptax(async u => { urlBCB = u; return { ok: true, json: async () => ({ value: [{ cotacaoCompra: 5.39, cotacaoVenda: 5.40, dataHoraCotacao: '2026-10-23 13:05' }, { cotacaoCompra: 5.44, cotacaoVenda: 5.45, dataHoraCotacao: '2026-10-26 13:04' }] }) }; }, new Date('2026-10-26T15:00:00Z'));
+  const px = await cambio.ptax(async u => { urlBCB = u; return { ok: true, json: async () => ({ value: [{ cotacaoCompra: 5.39, cotacaoVenda: 5.40, dataHoraCotacao: '2026-10-23 13:05' }, { cotacaoCompra: 5.44, cotacaoVenda: 5.45, dataHoraCotacao: '2026-10-26 13:04' }] }) }; }, new Date('2026-10-26T17:00:00Z'));
   ok(/olinda\.bcb\.gov\.br/.test(urlBCB) && px.venda === 5.45 && perto(px.variacao, 0.05 / 5.40, 1e-9), 'PTAX do Banco Central: última venda 5,45 e variação sobre o dia anterior');
   const sg = require('../src/services/shipsgo.service');
   const ev = sg.interpretarEvento({ shipment: { container_number: 'MSCU1234567', route: { port_of_discharge: { date_of_discharge: '2026-11-07T00:00:00Z' } }, movements: [{ event: 'Discharged', timestamp: '2026-11-07T05:00:00Z' }] } });

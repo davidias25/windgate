@@ -938,6 +938,19 @@ setInterval(() => { if (!portalUnico.configurado() || !memoryDB) return; if (!(m
   consultarDuimps({ automatica: true }).then(r => { if (r.atualizadas) console.log(`🛃 DUIMP: ${r.atualizadas} consultada(s)${r.avancaram.length ? ', desembaraçada(s): ' + r.avancaram.join(', ') : ''}.`); }).catch(e => console.warn('⚠️ DUIMP automática:', e.message)); }, 2 * 60 * 60 * 1000).unref();
 
 
+/* 06/12 · PTAX automática: db.ptax parou em 29/10 porque só o sistema atual (aberto no navegador) a gravava.
+   O servidor busca a cada 30 min (antes das 13h vale a do dia útil anterior; depois, a do dia) e grava se mudou. */
+async function atualizarPtaxBanco() {
+  await bancoPronto; if (!memoryDB) return;
+  const cambioSvc = require('./services/cambio.service');
+  const dado = await cambioSvc.ptax();
+  if (cambioSvc.atualizarBanco(memoryDB, dado)) { await dbStore.salvar(memoryDB, DB_FILE_PATH); console.log(`💵 PTAX ${memoryDB.ptax.date}: R$ ${memoryDB.ptax.rate.toFixed(4)} gravada no banco.`); }
+}
+if (process.env.NODE_ENV !== 'test') {
+  setTimeout(() => atualizarPtaxBanco().catch(e => console.warn('⚠️ PTAX automática:', e.message)), 60 * 1000).unref();
+  setInterval(() => atualizarPtaxBanco().catch(e => console.warn('⚠️ PTAX automática:', e.message)), 30 * 60 * 1000).unref();
+}
+
 /* ---------- Tempo ativo no sistema ---------- */
 const atividade = require('./services/atividade-store.service');
 app.post('/api/atividade', auth.exigirTokenSeAtiva, async (req, res) => {

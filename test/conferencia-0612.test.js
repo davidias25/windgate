@@ -69,5 +69,21 @@ console.log('\nBloco 5 — PIS/COFINS/IPI resultante (direta):');
   ok(ap.ok && qm.clientes[0].regraPisCofins0612 && !rm.clientes[0].R.saida.legado && !rm.travas.length, 'aprovar um cliente hoje grava a regra nova e o contêiner fecha sem trava');
 }
 
+console.log('\nBloco 4.1 — PTAX automática (antes das 13h, a do dia útil anterior; depois, a do dia):');
+{
+  const cb = require('../src/services/cambio.service');
+  const br = (iso, h, m) => new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10), h + 3, m || 0)); // hora de Brasília
+  ok(cb.dataAlvo(br('2026-12-07', 12, 59)) === '2026-12-06' && cb.dataAlvo(br('2026-12-07', 13, 0)) === '2026-12-07', '12h59 → dia anterior; 13h00 → o próprio dia');
+  const serie = { value: [{ dataHoraCotacao: '2026-12-03 13:09:00.0', cotacaoVenda: 5.40, cotacaoCompra: 5.39 }, { dataHoraCotacao: '2026-12-04 13:07:00.0', cotacaoVenda: 5.45, cotacaoCompra: 5.44 },
+    { dataHoraCotacao: '2026-12-07 13:10:00.0', cotacaoVenda: 5.50, cotacaoCompra: 5.49 }] };
+  ok(cb.interpretar(serie, br('2026-12-07', 10)).venda === 5.45, 'segunda 10h: vale a de sexta (último dia útil), mesmo que a série já traga a do dia');
+  ok(cb.interpretar(serie, br('2026-12-07', 14)).venda === 5.50, 'segunda 14h: vale a de segunda');
+  const db = { ptax: { rate: 5.3744, date: '29/10/2026', source: 'PTAX · Banco Central', official: true, ts: 1793297891432, manual: false } };
+  ok(cb.atualizarBanco(db, cb.interpretar(serie, br('2026-12-07', 14))) && db.ptax.rate === 5.5 && db.ptax.date === '07/12/2026' && db.ptax.official, 'db.ptax parado em 29/10 (5,3744) é atualizado para a PTAX do dia');
+  ok(!cb.atualizarBanco(db, cb.interpretar(serie, br('2026-12-07', 15))), 'mesma cotação: não grava de novo');
+  const dm = { ptax: { rate: 5.6, manual: true, ts: Date.parse('2026-12-07T15:00:00-03:00') } };
+  ok(!cb.atualizarBanco(dm, cb.interpretar(serie, br('2026-12-07', 16))) && dm.ptax.manual, 'PTAX manual informada depois da cotação oficial não é sobrescrita');
+}
+
 console.log(`\n${passou} verificações passaram, ${falhou} falharam.`);
 process.exit(falhou ? 1 : 0);
