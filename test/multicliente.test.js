@@ -206,7 +206,9 @@ console.log('\nPropriedade: em cotações geradas, a soma sempre fecha:');
     const q = cotacao({ items: its, clientes: ids.map(id => cliente(id, 'Cliente ' + id, 'RN')), regraRateio: r0, exps: [{ l: 'a', v: entre(0, 3000) }] });
     q.fields.freteUSD = String(entre(0, 9000)); q.fields.afrmm = String(entre(0, 2000)); q.fields.margemPct = String(entre(5, 40));
     const r = C.calcularPorCliente(q), R = C.calcular(semClientes(q)); n++;
-    if (r.travas.length || r.erros.length || !perto(r.total.custo, R.custoReal)) erros++;
+    /* 06/12: a resultante de PIS/COFINS/IPI é por NF (cada cliente zera a sua se der negativa), então fica fora da soma. */
+    const res = x => (x.saida ? x.saida.resultante : 0), somaRes = r.clientes.reduce((t, c) => t + res(c.R), 0);
+    if (r.travas.length || r.erros.length || !perto(r.total.custo - somaRes, R.custoReal - res(R))) erros++;
   }
   ok(!erros, `${n} cotações de 2 a 4 clientes, com regras variadas: custo fechou em todas` + (erros ? ` (falhou em ${erros})` : ''));
 }

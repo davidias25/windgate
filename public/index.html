@@ -8408,17 +8408,39 @@ function calc(){
   const creditos = IPI+PIS+COF;                              // L86
   // saída (nível operação)
   const baseSaida = totalNac;                                // L108
+  // PIS/COFINS/IPI da saída (06/12). A conta antiga fica só para cotação aprovada, até o Samir aplicar a nova.
+  const legPC = state.status==='ok' && !state.regraPisCofins0612;
+  let icmsDestV, pisSaida, cofSaida, ipiSaida, resultante, nfSaida, nfProdutos, creditoAcumulado=0;
+  if(legPC){
   const baseICMS  = baseSaida/(1-icmsD);                     // L109
-  const icmsDestV = baseICMS*icmsD;                          // L100
+  icmsDestV = baseICMS*icmsD;                                // L100
   // impostos de saída sobre NF grossada por item (aprox. nível operação, fator idêntico à planilha)
   // ICMS, PIS e COFINS entram por dentro (compõem a própria base), por isso
   // estão no fator. O IPI é por fora: incide sobre o valor da NF e é somado a
   // ele, então fica de fora do fator e entra depois, no resultante.
   const fator = 1 - icmsD - pisS - cofS - mkp;
   const nfSaidaItens = fator>0 ? CHtot/fator : 0;
-  const pisSaida=nfSaidaItens*pisS, cofSaida=nfSaidaItens*cofS, ipiSaida=nfSaidaItens*ipiS;
-  const resultante = (pisSaida+cofSaida+ipiSaida) - creditos;    // M107
-  const nfSaida = baseSaida + resultante + icmsDestV;        // L110
+  pisSaida=nfSaidaItens*pisS; cofSaida=nfSaidaItens*cofS; ipiSaida=nfSaidaItens*ipiS;
+  resultante = (pisSaida+cofSaida+ipiSaida) - creditos;          // M107
+  nfSaida = nfProdutos = baseSaida + resultante + icmsDestV;     // L110
+  } else {
+    // A base dos débitos é a NF de saída exibida: valor dos produtos P = custo nacionalizado + PIS/COFINS a pagar
+    // + ICMS (por dentro). PIS/COFINS = (P − ICMS) × alíquota (STF Tema 69); IPI = P × TIPI, por fora, fora da base.
+    // Crédito da importação que sobra não vira custo negativo: é crédito acumulado. Igual ao Hub (cotacao-regras.js).
+    /* COFINS não cumulativa é 7,6% (Lei 10.833). 7,65 era o padrão errado de antes: rascunho gravado com ele vai a 7,6. */
+    const cofN = Math.abs(cofS - 0.0765) < 1e-9 ? 0.076 : cofS, p = pisS + cofN, deIcms = 1 - icmsD;
+    let P = deIcms > 0 ? baseSaida / deIcms : 0;
+    for (let k = 0; k < 100 && deIcms > 0 && p < 1; k++) {
+      const credLivre = Math.max(creditos - P * ipiS, 0), rpc = Math.max((baseSaida * p - credLivre) / (1 - p), 0), novo = (baseSaida + rpc) / deIcms;
+      const fim = Math.abs(novo - P) < 1e-9; P = novo; if (fim) break;
+    }
+    icmsDestV = P * icmsD;
+    const baseIC = P - icmsDestV;
+    pisSaida = baseIC * pisS; cofSaida = baseIC * cofN; ipiSaida = P * ipiS;
+    const bruta = pisSaida + cofSaida + ipiSaida - creditos;
+    resultante = Math.max(bruta, 0); creditoAcumulado = bruta < 0 ? -bruta : 0;
+    nfProdutos = P; nfSaida = P + ipiSaida;
+  }
   // Antes só o CE calculava DIFAL; agora qualquer UF da tabela calcula, e a
   // opção "sem DIFAL" continua zerando.
   const st = (ICMS_INTERNO[V('ufDestino')]!=null) ? Math.max(nfSaida*aliqST - icmsDestV,0) : 0; // L112
@@ -8430,7 +8452,8 @@ function calc(){
               seguro, portuarias:capat+sisc+afrmm+despExtra, honorarios:honor};
   R={comp,compra,impostos,despesas,resultante,custoReal,st,nfSaida,chTot:CHtot,fob:fobBRLtot,
      // detalhamento por tributo, para conferência contra o Simulador Siscomex
-     __ii:II,__ipi:IPI,__pis:PIS,__cof:COF,__icms:ICMSent};
+     __ii:II,__ipi:IPI,__pis:PIS,__cof:COF,__icms:ICMSent,
+     saida:{nfProdutos, icms:icmsDestV, base:nfProdutos-icmsDestV, pis:pisSaida, cofins:cofSaida, ipi:ipiSaida, creditos, resultante, creditoAcumulado, legado:legPC}};
   R.fobShares=[]; if(fobBRLtot>0) state.items.forEach(it=>R.fobShares.push({share:(it.q*it.u*txD)/fobBRLtot,c5291:!!it.c5291,mono:!!it.mono}));
   $('sCompra').textContent=fmt(compra);
   $('sImpostos').textContent=fmt(impostos);
@@ -8523,7 +8546,8 @@ const TRI_PADRAO = {
   icmsInterestadual: 4,        // importado, Resolução SF 13/2012
   cargaConv5291: 8.8,
   pisSaida: 1.65,
-  cofinsSaida: 7.65,
+  cofinsSaida: 7.6,            // Lei 10.833/2003 (era 7,65 por engano até 06/12; a conta antiga fica em pisCofinsLegado)
+  creditoJetPisCofins: 9.25,   // crédito da JeT na compra da SF: (NF SF→JeT − ICMS destacado) × 9,25% (Lei 14.592/2023)
   // Pendência 2 — o comentário da planilha diz que despesas acessórias não
   // compõem a NF de entrada, mas a fórmula somava. Enquanto Pedro/Wellington
   // não fecham, o default segue a fórmula e a alternativa fica a um flag.
@@ -8677,23 +8701,27 @@ function triCalcular(e){
   }
 
   /* ---- BLOCO 4 — PIS/COFINS da saída (não cumulativo) ---- */
-  // A base é a MESMA nf_saida do bloco 3. Duas bases de saída convivendo foi
-  // um dos erros da planilha antiga.
-  const baseSaida = nfSaida;
-  const PISsai = baseSaida * triPct(e.pisSaida != null ? e.pisSaida : op.pisSaida);
-  const COFsai = baseSaida * triPct(e.cofinsSaida != null ? e.cofinsSaida : op.cofinsSaida);
+  // A base é a MESMA nf_saida do bloco 3, sem o ICMS destacado (STF Tema 69, como a Mainô faz).
+  // O IPI sai por fora, sobre o valor dos produtos, e não entra na base do PIS/COFINS.
+  // pisCofinsLegado: a conta de antes de 06/12 (base cheia e COFINS 7,65%), só para cotação aprovada.
+  const legadoPC = !!op.pisCofinsLegado;
+  const pisSaiPct = e.pisSaida != null ? e.pisSaida : op.pisSaida;
+  const cofSaiPct = e.cofinsSaida != null ? e.cofinsSaida : (legadoPC && (e.opcoes || {}).cofinsSaida == null ? 7.65 : op.cofinsSaida);
+  const baseSaida = legadoPC ? nfSaida : nfSaida - icmsDestacado;
+  const PISsai = baseSaida * triPct(pisSaiPct);
+  const COFsai = baseSaida * triPct(cofSaiPct);
   const ipiSaidaPct = itens.reduce((a, it) => a + it.share * triPct(it.ipi), 0);
-  const IPIsai = baseSaida * ipiSaidaPct;
+  const IPIsai = nfSaida * ipiSaidaPct;
   const creditos = IPI + PISimp + COFimp;
   const resultanteBruta = (PISsai + COFsai + IPIsai) - creditos;
   // Resultante negativa não é custo negativo: é crédito a compensar depois.
   const resultante = Math.max(resultanteBruta, 0);
   const creditoAcumulado = resultanteBruta < 0 ? -resultanteBruta : 0;
 
-  reg('4. saída', 'Base PIS/COFINS saída', baseSaida, 'a MESMA NF de saída do bloco 3');
-  reg('4. saída', 'PIS saída', PISsai, `base × ${triCent((e.pisSaida != null ? e.pisSaida : op.pisSaida))}%`, TRI_FONTES.pisCofinsSai);
-  reg('4. saída', 'COFINS saída', COFsai, `base × ${triCent((e.cofinsSaida != null ? e.cofinsSaida : op.cofinsSaida))}%`, TRI_FONTES.pisCofinsSai);
-  reg('4. saída', 'IPI saída', IPIsai, 'base × IPI% ponderado das NCMs', TRI_FONTES.ipi);
+  reg('4. saída', 'Base PIS/COFINS saída', baseSaida, legadoPC ? 'a MESMA NF de saída do bloco 3 (regra antiga)' : 'NF de saída do bloco 3 − ICMS destacado (STF Tema 69)');
+  reg('4. saída', 'PIS saída', PISsai, `base × ${triCent(pisSaiPct)}%`, TRI_FONTES.pisCofinsSai);
+  reg('4. saída', 'COFINS saída', COFsai, `base × ${triCent(cofSaiPct)}%`, TRI_FONTES.pisCofinsSai);
+  reg('4. saída', 'IPI saída', IPIsai, 'NF de saída (valor dos produtos) × IPI% ponderado das NCMs · por fora', TRI_FONTES.ipi);
   reg('4. saída', 'Créditos da importação', creditos, 'IPI + PIS-imp + COFINS-imp', TRI_FONTES.pisCofinsSai);
   reg('4. saída', 'Resultante de impostos (desembolso)', resultante, '(PIS + COFINS + IPI saída) − créditos');
   if (creditoAcumulado > 0) {
@@ -8768,6 +8796,24 @@ function triCalcular(e){
       `markup da JeT × ${triCent(icmsInterPct*100)}% (débito da saída − crédito da compra)`,
       TRI_FONTES.icmsInter);
 
+  /* ---- PIS/COFINS/IPI da JeT (Lucro Real, não cumulativo) ----
+     Débito na NF JeT→cliente: (NF − ICMS destacado) × PIS/COFINS de saída; IPI por fora sobre a NF.
+     Crédito na compra da SF: (NF SF→JeT − ICMS destacado) × 9,25% (Lei 14.592/2023) + o IPI destacado pela SF.
+     Resultante negativa não é custo negativo: fica como crédito acumulado da JeT. */
+  let PISjet = 0, COFjet = 0, IPIjet = 0, creditosJet = 0, resultanteJet = 0, creditoAcumuladoJet = 0;
+  if (!legadoPC) {
+    const icmsDestJet = nfJetCliente * icmsInterPct, baseJet = nfJetCliente - icmsDestJet;
+    PISjet = baseJet * triPct(pisSaiPct); COFjet = baseJet * triPct(cofSaiPct); IPIjet = nfJetCliente * ipiSaidaPct;
+    creditosJet = (nfSaida - icmsDestacado) * triPct(op.creditoJetPisCofins) + IPIsai;
+    const brutaJet = PISjet + COFjet + IPIjet - creditosJet;
+    resultanteJet = Math.max(brutaJet, 0); creditoAcumuladoJet = brutaJet < 0 ? -brutaJet : 0;
+    reg('5. JeT', 'Base PIS/COFINS saída JeT', baseJet, 'NF JeT→cliente − ICMS destacado', TRI_FONTES.pisCofinsSai);
+    reg('5. JeT', 'PIS + COFINS + IPI saída JeT', PISjet + COFjet + IPIjet, `base × ${triCent(pisSaiPct)}% + ${triCent(cofSaiPct)}% · IPI por fora`, TRI_FONTES.pisCofinsSai);
+    reg('5. JeT', 'Créditos da JeT (compra da SF)', creditosJet, `(NF SF→JeT − ICMS destacado) × ${triCent(op.creditoJetPisCofins)}% + IPI destacado pela SF`, 'Lei 14.592/2023');
+    reg('5. JeT', 'Resultante de impostos JeT', resultanteJet, '(PIS + COFINS + IPI saída JeT) − créditos');
+    if (creditoAcumuladoJet > 0) reg('5. JeT', 'Crédito acumulado da JeT', creditoAcumuladoJet, 'resultante negativa não vira custo negativo');
+  }
+
   let DIFAL = 0, baseDifal = 0;
   if (internaTabela !== null) {
     if (op.difalBaseDupla) {
@@ -8820,6 +8866,7 @@ function triCalcular(e){
     ['Despesas de nacionalização',      despNac],
     ['Resultante de impostos (saída)',  resultante],
     ['ICMS líquido da perna ES',        icmsJetLiquido],
+    ['Resultante de impostos JeT',      resultanteJet],
     ['DIFAL' + (contribuinte ? ' (cliente contribuinte — fora)' : ''), difalNoCusto],
     ['Frete terrestre',                 freteTerrestre]
   ];
@@ -8876,7 +8923,8 @@ function triCalcular(e){
     bloco1: { baseImportacao, II, IPI, PISimp, COFimp, baseICMSimp, ICMSimp, totalImpostosImp },
     bloco2: { nfEntrada },
     bloco3: { pisoSaida, nfSaida, icmsDestacado, markup },
-    bloco4: { baseSaida, PISsai, COFsai, IPIsai, creditos, resultante, creditoAcumulado },
+    bloco4: { baseSaida, PISsai, COFsai, IPIsai, creditos, resultante, creditoAcumulado, legado: legadoPC,
+              jet: { PIS: PISjet, COFINS: COFjet, IPI: IPIjet, creditos: creditosJet, resultante: resultanteJet, creditoAcumulado: creditoAcumuladoJet } },
     bloco5: { ufDestino: e.ufDestino, internaDestino, difalPct: difalPct * 100, difalFormula, cargaConv5291: cargaConv, difalManual: manualPct > 0, baseDifal, DIFAL, FECOP,
             markupJet, nfJetCliente, icmsJetLiquido,
               clienteContribuinte: contribuinte, difalNoCusto, baseDupla: !!op.difalBaseDupla },
@@ -8943,6 +8991,7 @@ function updatePrice(m){
     markupJetBrl: N('mkJT'),
     ufDestino: V('ufDestino'),
     tabelaIcmsInterno: ICMS_INTERNO,
+    opcoes: (state.status==='ok' && !state.regraPisCofins0612) ? { pisCofinsLegado: true } : undefined,
     clienteContribuinte: false,          // triangular existe para o não contribuinte
     freteTerrestreBrl: N('transporte'),
     // O serviço é o que se decide na hora: em reais quando digitado no campo,
@@ -9132,6 +9181,7 @@ function approve(){
   const dErr=desemErrors();
   if(dErr.length){ toast('⛔ <b>Não aprova com desembolso furado:</b> '+dErr[0]); return; }
   state.aprovadoPor=USER.nome.split(' ')[0];
+  if(!state.regraPisCofins0612) state.regraPisCofins0612={em:new Date().toISOString(),por:state.aprovadoPor,motivo:'aprovada na regra de 06/12'};
   setStatus('ok'); saveQuote(true); try{updateNotifs();}catch(e){}
   toast('✓ Margem aprovada — proposta liberada.');
   openModal(`<h3>Cotação <span>aprovada</span> ✓</h3>
@@ -9229,6 +9279,9 @@ function saveQuote(silent){
   }
   if(!state.id) state.id='q_'+Date.now();
   const s=snapshot();
+  // O que o Hub grava e este sistema não conhece não pode sumir ao salvar aqui.
+  if(state.regraPisCofins0612) s.regraPisCofins0612=state.regraPisCofins0612;
+  if(anterior){ ['regraPisCofins0612','ajuste5291'].forEach(k=>{ if(anterior[k]!=null && s[k]==null) s[k]=anterior[k]; }); }
   if(eraAprovada && state.editando){
     s.editadoPor=USER?USER.nome.split(' ')[0]:''; s.editadoEm=new Date().toISOString();
     s.precoAprovado = revogou ? null : (anterior.precoAprovado!=null?anterior.precoAprovado:+(+anterior.preco||0));
@@ -9266,7 +9319,7 @@ function loadQuote(id){
   // nota de serviço deixou de existir no modelo e não é restaurado.
   if(s.fields.outrasAdu===undefined && $('outrasAdu')) $('outrasAdu').value=0;
   state.items=s.items||[]; state.exps=s.exps||[]; state.fotos=s.fotos||[]; state.blocos=s.blocos||propostaBlocosPadrao(); state.id=s.id;
-  state.criadoPor=s.criadoPor; state.aprovadoPor=s.aprovadoPor; state.editando=false;
+  state.criadoPor=s.criadoPor; state.aprovadoPor=s.aprovadoPor; state.editando=false; state.regraPisCofins0612=s.regraPisCofins0612||null;
   renderItems(); renderExps(); renderFotos(); if($('tipoOp')) tipoOpChanged(); setStatus(s.status||'draft');
   msg('Cotação carregada.');
 }

@@ -91,7 +91,8 @@ const TRI_PADRAO = {
   icmsInterestadual: 4,        // importado, Resolução SF 13/2012
   cargaConv5291: 8.8,
   pisSaida: 1.65,
-  cofinsSaida: 7.65,
+  cofinsSaida: 7.6,            // Lei 10.833/2003 (era 7,65 por engano até 06/12; a conta antiga fica em pisCofinsLegado)
+  creditoJetPisCofins: 9.25,   // crédito da JeT na compra da SF: (NF SF→JeT − ICMS destacado) × 9,25% (Lei 14.592/2023)
   // Pendência 2 — o comentário da planilha diz que despesas acessórias não
   // compõem a NF de entrada, mas a fórmula somava. Enquanto Pedro/Wellington
   // não fecham, o default segue a fórmula e a alternativa fica a um flag.
@@ -245,23 +246,27 @@ function triCalcular(e){
   }
 
   /* ---- BLOCO 4 — PIS/COFINS da saída (não cumulativo) ---- */
-  // A base é a MESMA nf_saida do bloco 3. Duas bases de saída convivendo foi
-  // um dos erros da planilha antiga.
-  const baseSaida = nfSaida;
-  const PISsai = baseSaida * triPct(e.pisSaida != null ? e.pisSaida : op.pisSaida);
-  const COFsai = baseSaida * triPct(e.cofinsSaida != null ? e.cofinsSaida : op.cofinsSaida);
+  // A base é a MESMA nf_saida do bloco 3, sem o ICMS destacado (STF Tema 69, como a Mainô faz).
+  // O IPI sai por fora, sobre o valor dos produtos, e não entra na base do PIS/COFINS.
+  // pisCofinsLegado: a conta de antes de 06/12 (base cheia e COFINS 7,65%), só para cotação aprovada.
+  const legadoPC = !!op.pisCofinsLegado;
+  const pisSaiPct = e.pisSaida != null ? e.pisSaida : op.pisSaida;
+  const cofSaiPct = e.cofinsSaida != null ? e.cofinsSaida : (legadoPC && (e.opcoes || {}).cofinsSaida == null ? 7.65 : op.cofinsSaida);
+  const baseSaida = legadoPC ? nfSaida : nfSaida - icmsDestacado;
+  const PISsai = baseSaida * triPct(pisSaiPct);
+  const COFsai = baseSaida * triPct(cofSaiPct);
   const ipiSaidaPct = itens.reduce((a, it) => a + it.share * triPct(it.ipi), 0);
-  const IPIsai = baseSaida * ipiSaidaPct;
+  const IPIsai = nfSaida * ipiSaidaPct;
   const creditos = IPI + PISimp + COFimp;
   const resultanteBruta = (PISsai + COFsai + IPIsai) - creditos;
   // Resultante negativa não é custo negativo: é crédito a compensar depois.
   const resultante = Math.max(resultanteBruta, 0);
   const creditoAcumulado = resultanteBruta < 0 ? -resultanteBruta : 0;
 
-  reg('4. saída', 'Base PIS/COFINS saída', baseSaida, 'a MESMA NF de saída do bloco 3');
-  reg('4. saída', 'PIS saída', PISsai, `base × ${triCent((e.pisSaida != null ? e.pisSaida : op.pisSaida))}%`, TRI_FONTES.pisCofinsSai);
-  reg('4. saída', 'COFINS saída', COFsai, `base × ${triCent((e.cofinsSaida != null ? e.cofinsSaida : op.cofinsSaida))}%`, TRI_FONTES.pisCofinsSai);
-  reg('4. saída', 'IPI saída', IPIsai, 'base × IPI% ponderado das NCMs', TRI_FONTES.ipi);
+  reg('4. saída', 'Base PIS/COFINS saída', baseSaida, legadoPC ? 'a MESMA NF de saída do bloco 3 (regra antiga)' : 'NF de saída do bloco 3 − ICMS destacado (STF Tema 69)');
+  reg('4. saída', 'PIS saída', PISsai, `base × ${triCent(pisSaiPct)}%`, TRI_FONTES.pisCofinsSai);
+  reg('4. saída', 'COFINS saída', COFsai, `base × ${triCent(cofSaiPct)}%`, TRI_FONTES.pisCofinsSai);
+  reg('4. saída', 'IPI saída', IPIsai, 'NF de saída (valor dos produtos) × IPI% ponderado das NCMs · por fora', TRI_FONTES.ipi);
   reg('4. saída', 'Créditos da importação', creditos, 'IPI + PIS-imp + COFINS-imp', TRI_FONTES.pisCofinsSai);
   reg('4. saída', 'Resultante de impostos (desembolso)', resultante, '(PIS + COFINS + IPI saída) − créditos');
   if (creditoAcumulado > 0) {
@@ -336,6 +341,24 @@ function triCalcular(e){
       `markup da JeT × ${triCent(icmsInterPct*100)}% (débito da saída − crédito da compra)`,
       TRI_FONTES.icmsInter);
 
+  /* ---- PIS/COFINS/IPI da JeT (Lucro Real, não cumulativo) ----
+     Débito na NF JeT→cliente: (NF − ICMS destacado) × PIS/COFINS de saída; IPI por fora sobre a NF.
+     Crédito na compra da SF: (NF SF→JeT − ICMS destacado) × 9,25% (Lei 14.592/2023) + o IPI destacado pela SF.
+     Resultante negativa não é custo negativo: fica como crédito acumulado da JeT. */
+  let PISjet = 0, COFjet = 0, IPIjet = 0, creditosJet = 0, resultanteJet = 0, creditoAcumuladoJet = 0;
+  if (!legadoPC) {
+    const icmsDestJet = nfJetCliente * icmsInterPct, baseJet = nfJetCliente - icmsDestJet;
+    PISjet = baseJet * triPct(pisSaiPct); COFjet = baseJet * triPct(cofSaiPct); IPIjet = nfJetCliente * ipiSaidaPct;
+    creditosJet = (nfSaida - icmsDestacado) * triPct(op.creditoJetPisCofins) + IPIsai;
+    const brutaJet = PISjet + COFjet + IPIjet - creditosJet;
+    resultanteJet = Math.max(brutaJet, 0); creditoAcumuladoJet = brutaJet < 0 ? -brutaJet : 0;
+    reg('5. JeT', 'Base PIS/COFINS saída JeT', baseJet, 'NF JeT→cliente − ICMS destacado', TRI_FONTES.pisCofinsSai);
+    reg('5. JeT', 'PIS + COFINS + IPI saída JeT', PISjet + COFjet + IPIjet, `base × ${triCent(pisSaiPct)}% + ${triCent(cofSaiPct)}% · IPI por fora`, TRI_FONTES.pisCofinsSai);
+    reg('5. JeT', 'Créditos da JeT (compra da SF)', creditosJet, `(NF SF→JeT − ICMS destacado) × ${triCent(op.creditoJetPisCofins)}% + IPI destacado pela SF`, 'Lei 14.592/2023');
+    reg('5. JeT', 'Resultante de impostos JeT', resultanteJet, '(PIS + COFINS + IPI saída JeT) − créditos');
+    if (creditoAcumuladoJet > 0) reg('5. JeT', 'Crédito acumulado da JeT', creditoAcumuladoJet, 'resultante negativa não vira custo negativo');
+  }
+
   let DIFAL = 0, baseDifal = 0;
   if (internaTabela !== null) {
     if (op.difalBaseDupla) {
@@ -388,6 +411,7 @@ function triCalcular(e){
     ['Despesas de nacionalização',      despNac],
     ['Resultante de impostos (saída)',  resultante],
     ['ICMS líquido da perna ES',        icmsJetLiquido],
+    ['Resultante de impostos JeT',      resultanteJet],
     ['DIFAL' + (contribuinte ? ' (cliente contribuinte — fora)' : ''), difalNoCusto],
     ['Frete terrestre',                 freteTerrestre]
   ];
@@ -444,7 +468,8 @@ function triCalcular(e){
     bloco1: { baseImportacao, II, IPI, PISimp, COFimp, baseICMSimp, ICMSimp, totalImpostosImp },
     bloco2: { nfEntrada },
     bloco3: { pisoSaida, nfSaida, icmsDestacado, markup },
-    bloco4: { baseSaida, PISsai, COFsai, IPIsai, creditos, resultante, creditoAcumulado },
+    bloco4: { baseSaida, PISsai, COFsai, IPIsai, creditos, resultante, creditoAcumulado, legado: legadoPC,
+              jet: { PIS: PISjet, COFINS: COFjet, IPI: IPIjet, creditos: creditosJet, resultante: resultanteJet, creditoAcumulado: creditoAcumuladoJet } },
     bloco5: { ufDestino: e.ufDestino, internaDestino, difalPct: difalPct * 100, difalFormula, cargaConv5291: cargaConv, difalManual: manualPct > 0, baseDifal, DIFAL, FECOP,
             markupJet, nfJetCliente, icmsJetLiquido,
               clienteContribuinte: contribuinte, difalNoCusto, baseDupla: !!op.difalBaseDupla },
@@ -462,6 +487,8 @@ function triCalcular(e){
    * custo, o padrão: é o que o `calc()` faz sempre) ou 'brl' (o serviço digitado
    * em reais, como no campo Margem R$). Devolve o mesmo objeto `R` do sistema atual.
    */
+  /** Cotação aprovada continua na conta de PIS/COFINS de antes de 06/12 até o Samir aplicar a regra nova (q.regraPisCofins0612). */
+  function pisCofinsLegadoDe(q) { return !!q && q.status === 'ok' && !q.regraPisCofins0612; }
   function calcular(q, opcoes) {
     const o = opcoes || {}, f = camposDe(q), Nf = k => N(f, k);
     const items = ((q && q.items) || []).map(it => Object.assign({}, it, { q: +it.q || 0, u: +it.u || 0, p: +it.p || 0, ii: +it.ii || 0, ipi: +it.ipi || 0 }));
@@ -497,17 +524,41 @@ function triCalcular(e){
     const totalNac = compra + II + IPI + PIS + COF + despesas;
     const creditos = IPI + PIS + COF;
     const baseSaida = totalNac;
-    const baseICMS = baseSaida / (1 - icmsD);
-    const icmsDestV = baseICMS * icmsD;
-    const fator = 1 - icmsD - pisS - cofS - mkp;
-    const nfSaidaItens = fator > 0 ? CHtot / fator : 0;
-    const pisSaida = nfSaidaItens * pisS, cofSaida = nfSaidaItens * cofS, ipiSaida = nfSaidaItens * ipiS;
-    const resultante = (pisSaida + cofSaida + ipiSaida) - creditos;
-    const nfSaida = baseSaida + resultante + icmsDestV;
+    /* PIS/COFINS/IPI da saída (06/12). Regra antiga (pisCofinsLegado): só para cotação aprovada, até o Samir decidir. */
+    const legPC = o.pisCofinsLegado != null ? !!o.pisCofinsLegado : pisCofinsLegadoDe(q);
+    let icmsDestV, pisSaida, cofSaida, ipiSaida, resultante, nfSaida, nfProdutos, creditoAcumulado = 0;
+    if (legPC) {
+      const baseICMS = baseSaida / (1 - icmsD);
+      icmsDestV = baseICMS * icmsD;
+      const fator = 1 - icmsD - pisS - cofS - mkp;
+      const nfSaidaItens = fator > 0 ? CHtot / fator : 0;
+      pisSaida = nfSaidaItens * pisS; cofSaida = nfSaidaItens * cofS; ipiSaida = nfSaidaItens * ipiS;
+      resultante = (pisSaida + cofSaida + ipiSaida) - creditos;
+      nfSaida = nfProdutos = baseSaida + resultante + icmsDestV;
+    } else {
+      /* A base dos débitos é a NF de saída exibida. Valor dos produtos P = custo nacionalizado + PIS/COFINS a pagar
+         + ICMS destacado (por dentro: ICMS = P × alíquota). PIS/COFINS = (P − ICMS) × alíquota; IPI = P × TIPI, por fora,
+         fora da base do PIS/COFINS. Créditos da importação (IPI + PIS + COFINS da DUIMP) abatem os débitos; o que
+         sobra de crédito não vira custo negativo: é crédito acumulado. P depende do PIS/COFINS e vice-versa: ponto fixo. */
+      /* COFINS não cumulativa é 7,6% (Lei 10.833). 7,65 era o padrão errado de antes: rascunho gravado com ele vai a 7,6. */
+      const cofN = Math.abs(cofS - 0.0765) < 1e-9 ? 0.076 : cofS, p = pisS + cofN, deIcms = 1 - icmsD;
+      let P = deIcms > 0 ? baseSaida / deIcms : 0;
+      for (let k = 0; k < 100 && deIcms > 0 && p < 1; k++) {
+        const credLivre = Math.max(creditos - P * ipiS, 0), rpc = Math.max((baseSaida * p - credLivre) / (1 - p), 0), novo = (baseSaida + rpc) / deIcms;
+        const fim = Math.abs(novo - P) < 1e-9; P = novo; if (fim) break;
+      }
+      icmsDestV = P * icmsD;
+      const baseIC = P - icmsDestV;
+      pisSaida = baseIC * pisS; cofSaida = baseIC * cofN; ipiSaida = P * ipiS;
+      const bruta = pisSaida + cofSaida + ipiSaida - creditos;
+      resultante = Math.max(bruta, 0); creditoAcumulado = bruta < 0 ? -bruta : 0;
+      nfProdutos = P; nfSaida = P + ipiSaida;
+    }
     const st = (ICMS_INTERNO[V(f, 'ufDestino')] != null) ? Math.max(nfSaida * aliqST - icmsDestV, 0) : 0;
     const custoReal = compra + impostos + despesas + resultante;
     const comp = { fob: fobBRLtot, freteInt: Nf('freteUSD') * txF, terrestre: Nf('transporte'), seguro, portuarias: capat + sisc + afrmm + despExtra, honorarios: honor };
-    const R = { comp, compra, impostos, despesas, resultante, custoReal, st, nfSaida, chTot: CHtot, fob: fobBRLtot, __ii: II, __ipi: IPI, __pis: PIS, __cof: COF, __icms: ICMSent };
+    const R = { comp, compra, impostos, despesas, resultante, custoReal, st, nfSaida, chTot: CHtot, fob: fobBRLtot, __ii: II, __ipi: IPI, __pis: PIS, __cof: COF, __icms: ICMSent,
+      saida: { nfProdutos, icms: icmsDestV, base: nfProdutos - icmsDestV, pis: pisSaida, cofins: cofSaida, ipi: ipiSaida, creditos, resultante, creditoAcumulado, legado: legPC } };
     R.fobShares = []; if (fobBRLtot > 0) items.forEach(it => R.fobShares.push({ share: (it.q * it.u * txD) / fobBRLtot, c5291: !!it.c5291, mono: !!it.mono }));
     R.fobItens = fobItens;
     R.ncmCurto = items.some(it => it.ncm && String(it.ncm).replace(/\D/g, '').length < 8);
@@ -536,7 +587,8 @@ function triCalcular(e){
         icmsEntradaEfetivo: Nf('icmsEnt'), icmsInterestadual: Nf('icmsDest'),
         despesasNacionalizacao: exps.reduce((a, x) => a + x.v, 0) + Nf('siscomex') + Nf('afrmm') + Nf('honorarios') + Nf('capatazia'),
         markupComercialBrl: Nf('mkSF'), markupJetBrl: Nf('mkJT'), ufDestino: V(f, 'ufDestino'), tabelaIcmsInterno: ICMS_INTERNO,
-        cargaConv5291: Nf('cargaConv') > 0 ? Nf('cargaConv') : undefined, difalManualPct: Nf('difalManual'), opcoes: o.difal5291Legado ? { difal5291Legado: true } : undefined,
+        cargaConv5291: Nf('cargaConv') > 0 ? Nf('cargaConv') : undefined, difalManualPct: Nf('difalManual'),
+        opcoes: (o.difal5291Legado || legPC) ? Object.assign({}, o.difal5291Legado ? { difal5291Legado: true } : {}, legPC ? { pisCofinsLegado: true } : {}) : undefined,
         clienteContribuinte: false, freteTerrestreBrl: Nf('transporte'),
         servicoWindgateBrl: brl ? m : '', servicoWindgatePct: Nf('margemPct'),
         usuario: o.usuario || '', agora: o.agora
@@ -860,7 +912,7 @@ function triCalcular(e){
       desR1: c.desR1 != null ? String(c.desR1) : '', desR2: c.desR2 != null ? String(c.desR2) : '', desR3: c.desR3 != null ? String(c.desR3) : '',
       mkSF: String(c.mkSF != null && c.mkSF !== '' ? c.mkSF : 0), mkJT: String(c.mkJT != null && c.mkJT !== '' ? c.mkJT : 0), icmsEnt: String(c.icmsEnt != null && c.icmsEnt !== '' ? c.icmsEnt : f.icmsEnt), freteUSD: fatia('freteUSD', fob), seguro: fatia('seguro', fob), capatazia: fatia('capatazia', fob), transporte: fatia('transporte', fob), siscomex: fatia('siscomex', fob), honorarios: fatia('honorarios', fob), outrasAdu: fatia('outrasAdu', fob), afrmm: fatia('afrmm', peso) });
     return Object.assign({}, q, { fields, items: itensDoCliente(q, c.id), exps: (q.exps || []).map(e => Object.assign({}, e, { v: (+e.v || 0) * fob })), fotos: (q.fotos || []).filter(ft => ft && (!ft.clienteId || ft.clienteId === c.id)),
-      status: c.status || 'draft', aprovadoPor: c.aprovadoPor || null, clienteId: c.id, clientes: undefined, regraRateio: undefined, parcelas: Array.isArray(c.parcelas) && c.parcelas.length ? c.parcelas : undefined, preco: 0 });
+      status: c.status || 'draft', aprovadoPor: c.aprovadoPor || null, regraPisCofins0612: c.regraPisCofins0612 || q.regraPisCofins0612 || undefined, clienteId: c.id, clientes: undefined, regraRateio: undefined, parcelas: Array.isArray(c.parcelas) && c.parcelas.length ? c.parcelas : undefined, preco: 0 });
   }
   /**
    * Cálculo da cotação inteira. { multi, clientes: [{ id, nome, R, q }], total, travas, avisos, erros }.
@@ -912,7 +964,9 @@ function triCalcular(e){
     [['II', 'II', '__ii'], ['IPI', 'IPI', '__ipi'], ['PIS', 'PISimp', '__pis'], ['COFINS', 'COFimp', '__cof']].forEach(([rot, k, chave]) => confere(rot, soma(c => tributo(c, k, chave)), inteira[chave]));
     /* Todos diretos: não há perna de saída diferente, então o custo total tem de bater inteiro. */
     /* Com ICMS de entrada diferente entre clientes, o custo da cotação inteira deixa de ser referência. */
-    if (clientes.every(c => !c.R.tri && N(c.q.fields, 'icmsEnt') === N(f, 'icmsEnt'))) confere('Custo total', total.custo, inteira.custoReal);
+    /* A resultante de PIS/COFINS/IPI da saída é por NF (cada cliente zera a sua se der negativa — o resto vira crédito acumulado), então ela fica fora da comparação. */
+    const semSaida = R => (R.saida && !R.saida.legado ? R.saida.resultante : 0);
+    if (clientes.every(c => !c.R.tri && N(c.q.fields, 'icmsEnt') === N(f, 'icmsEnt'))) confere('Custo total', total.custo - soma(c => semSaida(c.R)), inteira.custoReal - semSaida(inteira));
     return { multi: true, clientes, total, travas, avisos: conf.avisos, erros: [] };
   }
 
@@ -976,7 +1030,7 @@ function triCalcular(e){
     const pend = pendenciasRateio(q);
     if (pend.length && !q.aceitaRateioSemMedida) return { ok: false, rateio: true, msg: pend.join(' ') };
     const errs = desemErros(cc.q, cc.R); if (errs.length) return { ok: false, msg: errs[0] };
-    Object.assign(c, { status: 'ok', aprovadoPor: por || '', aprovadoEm: agora || new Date().toISOString(), precoAprovado: +cc.R.preco.toFixed(2) });
+    Object.assign(c, { status: 'ok', aprovadoPor: por || '', aprovadoEm: agora || new Date().toISOString(), precoAprovado: +cc.R.preco.toFixed(2), regraPisCofins0612: true });
     return { ok: true, todos: clientesDe(q).every(x => x.status === 'ok') };
   }
   /** Depois de editar: cliente cujo preço mudou volta para aprovação. Devolve os nomes. */
@@ -1056,6 +1110,80 @@ function triCalcular(e){
   /** Todas as cotações aprovadas. Devolve [{ id, ajuste }] do que mudou. */
   function recalcularAprovadas5291(db, por, agora) {
     return Object.entries((db && db.quotes) || {}).map(([id, q]) => ({ id, ajuste: recalcularMargem5291(q, por, agora) })).filter(x => x.ajuste);
+  }
+  /* ===== 06/12 · 5.4 — PIS/COFINS/IPI da saída nas cotações aprovadas =====
+     Aprovada continua na conta antiga até o Samir decidir. Aqui só se LISTA a diferença; aplicar é um clique dele,
+     cotação por cotação, com o preço aprovado mantido (a margem absorve). Lançamentos existentes não mudam. */
+  const custoDoR = R => (R.tri ? R.tri.custoGrupo : R.custoReal);
+  const pendentePisCofins = q => !!q && !!q.fields && q.status === 'ok' && !q.regraPisCofins0612;
+  /* Passa a cotação para a regra nova segurando o preço de cada cliente: a margem em R$ é ajustada até o preço
+     fechar no centavo. Devolve por cliente { nome, antes: R antigo, depois: R novo } ou { erro }. Grava na q recebida. */
+  function segurarPrecoPisCofins(q) {
+    const res = [];
+    const fixar = (ler, gravar, guardar, nome) => {
+      const volta = guardar(), a = ler(true), p0 = a.R.preco;
+      let m = a.R.margem;
+      for (let k = 0; k < 12; k++) { gravar(m); const delta = ler(false).R.preco - p0; if (Math.abs(delta) < 0.005) break; m -= delta; }
+      const fim = ler(false);
+      if (Math.abs(fim.R.preco - p0) > 0.05) { gravar(null, volta); res.push({ nome, erro: 'o preço não fechou: ficou como estava' }); return; }
+      const custo = fim.custo != null ? fim.custo : custoDoR(fim.R);
+      gravar(m, null, custo ? m / custo * 100 : null);
+      res.push({ nome, antes: a, depois: fim, custoAntes: a.custo != null ? a.custo : custoDoR(a.R), custoDepois: custo, volta });
+    };
+    if (!ehMultiCliente(q)) {
+      const modo0 = q.margemModo === 'brl' ? 'brl' : 'pct';
+      fixar(leg => ({ R: calcular(q, { modo: leg ? modo0 : 'brl', pisCofinsLegado: leg }) }),
+        (m, volta, pct) => { if (volta) { q.margemModo = volta.margemModo; q.fields.margemBRL = volta.margemBRL; q.fields.margemPct = volta.margemPct; if (volta.margemModo === undefined) delete q.margemModo; return; }
+          q.margemModo = 'brl'; q.fields.margemBRL = m.toFixed(2); if (pct != null) q.fields.margemPct = String(+pct.toFixed(8)); },
+        () => ({ margemModo: q.margemModo, margemBRL: q.fields.margemBRL, margemPct: q.fields.margemPct }), V(camposDe(q), 'cliente'));
+    } else {
+      clientesDe(q).forEach(c => {
+        const cli = () => q.clientes.find(x => x && x.id === c.id);
+        fixar(leg => calcularPorCliente(q, { pisCofinsLegado: leg }).clientes.find(x => x.id === c.id),
+          (m, volta, pct) => { const x = cli(); if (volta) { Object.assign(x, volta); if (volta.margemModo === undefined) delete x.margemModo; return; }
+            x.margemModo = 'brl'; x.margemRS = m.toFixed(2); if (pct != null) x.margemPct = String(+pct.toFixed(8)); },
+          () => { const x = cli(); return { margemModo: x.margemModo, margemRS: x.margemRS, margemPct: x.margemPct }; }, c.nome);
+      });
+    }
+    return res;
+  }
+  /** Antes × depois de uma cotação aprovada, com o preço aprovado mantido (simulado numa cópia). null se já está na regra nova. */
+  function diferencaPisCofins(q) {
+    if (!pendentePisCofins(q)) return null;
+    const r2 = v => Math.round((+v + Number.EPSILON) * 100) / 100, f = camposDe(q);
+    const sim = segurarPrecoPisCofins(JSON.parse(JSON.stringify(q)));
+    const erro = sim.find(x => x.erro);
+    const resul = R => (R.saida ? R.saida.resultante : R.tri ? R.tri.apuracao.bloco4.resultante + ((R.tri.apuracao.bloco4.jet || {}).resultante || 0) : 0);
+    const credAc = R => (R.saida ? R.saida.creditoAcumulado || 0 : R.tri ? (R.tri.apuracao.bloco4.creditoAcumulado || 0) + ((R.tri.apuracao.bloco4.jet || {}).creditoAcumulado || 0) : 0);
+    const clientes = sim.filter(x => !x.erro).map(x => {
+      const preco = x.antes.R.preco, ma = x.antes.R.margem, md = x.depois.R.margem;
+      return { cliente: x.nome, preco: r2(preco), custoAntes: r2(x.custoAntes), custoDepois: r2(x.custoDepois), dif: r2(x.custoDepois - x.custoAntes),
+        margemAntes: r2(ma), margemDepois: r2(md), pctAntes: preco ? ma / preco : null, pctDepois: preco ? md / preco : null,
+        resultanteAntes: r2(resul(x.antes.R)), resultanteDepois: r2(resul(x.depois.R)), creditoAcumulado: r2(credAc(x.depois.R)) };
+    });
+    const soma = k => r2(clientes.reduce((t, c) => t + c[k], 0));
+    return { id: q.id, opNum: V(f, 'opNum'), cliente: clientes.map(c => c.cliente).filter(Boolean).join(' + ') || V(f, 'cliente'), tipoOp: V(f, 'tipoOp'), erro: erro ? erro.nome + ': ' + erro.erro : null,
+      preco: soma('preco'), custoAntes: soma('custoAntes'), custoDepois: soma('custoDepois'), dif: soma('dif'), margemAntes: soma('margemAntes'), margemDepois: soma('margemDepois'), clientes };
+  }
+  /** Lista para o Samir decidir: aprovadas ainda na conta antiga com diferença, maior impacto primeiro. Não grava nada. */
+  function diferencasPisCofins(db) {
+    return Object.values((db && db.quotes) || {}).map(q => { try { return diferencaPisCofins(q); } catch (e) { return null; } })
+      .filter(x => x && (x.erro || Math.abs(x.dif) >= 0.01 || Math.abs(x.margemDepois - x.margemAntes) >= 0.01)).sort((a, b) => Math.abs(b.margemDepois - b.margemAntes) - Math.abs(a.margemDepois - a.margemAntes));
+  }
+  /**
+   * Decisão do Samir para UMA cotação: passa para a regra de 06/12 mantendo o preço aprovado (a margem em R$ absorve a
+   * diferença). O que era antes fica em q.regraPisCofins0612.antes. Não mexe em lançamento nem em parcela.
+   */
+  function aplicarRegraPisCofins(q, por, agora) {
+    const d = diferencaPisCofins(q); if (!d) return { ok: false, msg: 'Cotação já está na regra de 06/12 (ou não está aprovada).' };
+    if (d.erro) return { ok: false, msg: d.erro };
+    const res = segurarPrecoPisCofins(q), ruim = res.filter(x => x.erro);
+    if (ruim.length) { res.filter(x => !x.erro).forEach(x => { /* desfaz quem já tinha mudado */ x.volta && (ehMultiCliente(q) ? Object.assign(q.clientes.find(c => c && c.nome === x.nome) || {}, x.volta) : Object.assign(q.fields, { margemBRL: x.volta.margemBRL, margemPct: x.volta.margemPct })); });
+      return { ok: false, msg: ruim.map(x => x.nome + ': ' + x.erro).join(' · ') }; }
+    q.regraPisCofins0612 = { em: agora || new Date().toISOString(), por: por || 'Samir', motivo: 'PIS/COFINS/IPI da saída pela regra de 06/12; preço aprovado mantido, margem recalculada', antes: d,
+      margens: res.map(x => ({ cliente: x.nome, antes: x.volta })) };
+    if (ehMultiCliente(q)) clientesDe(q).forEach(c => { const x = q.clientes.find(y => y && y.id === c.id); if (x && x.status === 'ok') x.regraPisCofins0612 = true; });
+    return { ok: true, diferenca: d };
   }
   function snapshot(q, R) {
     const f = camposDe(q), fields = {};
@@ -1364,6 +1492,7 @@ function triCalcular(e){
     }
     const fica = clientesAntes(antes, id)[0];
     q.status = fica.cliente.status === 'ok' ? 'ok' : fica.cliente.status === 'wait' ? 'wait' : 'draft'; q.aprovadoPor = fica.cliente.status === 'ok' ? fica.cliente.aprovadoPor || null : null;
+    if (fica.cliente.regraPisCofins0612 && !q.regraPisCofins0612) q.regraPisCofins0612 = fica.cliente.regraPisCofins0612;
     /* As parcelas do triangular já têm o DIFAL dentro: passam como estão. */
     const R0 = calcular(q), base = R0.tri ? R0.tri.custoGrupo : R0.custoReal, m = fixo[fica.id] - custoCheio(R0);
     Object.assign(q.fields, { margemPct: String(base > 0 ? m / base * 100 : 0), margemBRL: m.toFixed(2), desR1: String(N(q.fields, 'desR1')), desR2: String(N(q.fields, 'desR2')), desR3: String(N(q.fields, 'desR3')) });
@@ -1541,7 +1670,7 @@ function triCalcular(e){
 
   const STATUS_COTA = { draft: ['rascunho', 'info'], wait: ['aguardando o Samir', 'warn'], ok: ['aprovada', 'ok'] };
 
-  return { recalcularMargem5291, recalcularAprovadas5291, ICMS_INTERNO, SEM_DIFAL, DEFAULT_EXPS, CAMPOS, PADRAO, ITEM_PADRAO, camposDe, calcular, triCalcular, TRI_PADRAO, TRI_FONTES,
+  return { recalcularMargem5291, recalcularAprovadas5291, diferencaPisCofins, diferencasPisCofins, aplicarRegraPisCofins, pisCofinsLegadoDe, ICMS_INTERNO, SEM_DIFAL, DEFAULT_EXPS, CAMPOS, PADRAO, ITEM_PADRAO, camposDe, calcular, triCalcular, TRI_PADRAO, TRI_FONTES,
     clienteDoCrm, resumoProposta, conferirPrecosFixos, precoDesem, desemOuts, desemSugerir, desemErros, desemAvisos, definirParcelasCliente, cotacaoSozinho, MAX_PARCELAS, VINCULOS, NOMES_ETAPA, parcelasDe, definirParcelas, saidasPorParcela, coberturaDesembolso, modoCobertura, mudarCobertura, sugerirParcelas, vencimentosDasParcelas, prazoDaParcela, temListaPropria, aliquotasNCM, registroNCM, NCM_TABELA, snapshot, inferirModoMargem, parcelasComEta, entradaIndice, prepararGravacao,
     separarDifal, enviarClientes, devolverCliente, statusDaCotacao, pendenciasRateio, aprovarCliente, revisarAprovacoes, criarOperacoesDaMulti, operacoesParecidas, criarOperacaoDoCliente, linhasDoCliente, sozinhoNoConteiner, simularDesistencia, desistirCliente, codigoDaMae, classesDaChegada, operacaoDaCotacao, negocioDaCotacao, funilDasCotacoes, taxasDaPtax, GRUPOS_RATEIO, REGRAS_RATEIO, RATEIO_PADRAO, multiClienteLigado, adicionarCliente, removerCliente, resumirClientes, clientesDe, ehMultiCliente, itensDoCliente, regraEfetiva, conferirClientes, cotacaoDoCliente, calcularPorCliente, CRONO_OP, PROPOSTA_BLOCOS, PROPOSTA_CUSTOS, propostaBlocosPadrao, propostaBlocos, propostaItens, STATUS_COTA };
 });

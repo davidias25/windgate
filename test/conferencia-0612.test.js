@@ -1,0 +1,73 @@
+/**
+ * Conferência de 06/12/2026 (prompt do Samir em 7 blocos). Cada seção é um dos "testes antes de publicar".
+ * Os números de produção (575.657, 117.151,26, OP230, OP26) foram conferidos no banco real; aqui ficam as regras.
+ */
+process.env.SUPABASE_DISABLED = '1';
+const W = Object.assign({}, require('../public/hub/js/regras.js'), require('../public/hub/js/comex.js'), require('../public/hub/js/fin-regras.js'));
+const C = Object.assign({}, require('../public/hub/js/regras.js'), require('../public/hub/js/cotacao-regras.js'));
+let passou = 0, falhou = 0;
+const ok = (c, m) => { if (c) { passou++; console.log('  ✅ ' + m); } else { falhou++; console.error('  ❌ ' + m); } };
+const perto = (a, b, t) => Math.abs(a - b) <= (t == null ? 0.01 : t);
+
+console.log('\nBloco 1 — Lucro em carteira = lucro das operações em andamento:');
+{
+  const lanc = (op, tipo, valor, status) => ({ _id: op + tipo + valor + status, op, tipo, valor, status, vencimento: '2026-12-01', liquidadoEm: status === 'Realizado' ? '2026-11-20' : undefined, empresa: 'WindGate' });
+  const db = {
+    hubPainel: {}, settings: {},
+    ops: [{ id: 'OP1', cliente: 'A', status: 'transito' }, { id: 'OP2', cliente: 'B', status: 'producao' }, { id: 'OP3', cliente: 'C', status: 'concluida' }],
+    fin: [
+      // OP1: receita 100.000 (60.000 já recebido de adiantamento), custo 70.000 (tudo pago) → lucro 30.000; saldo de caixa a realizar 40.000.
+      lanc('OP1', 'Receita', 60000, 'Realizado'), lanc('OP1', 'Receita', 40000, 'Previsto'), lanc('OP1', 'Despesa', 70000, 'Realizado'),
+      // OP2: receita 50.000 a receber, custo 45.000 a pagar → lucro 5.000; saldo a realizar 5.000.
+      lanc('OP2', 'Receita', 50000, 'Previsto'), lanc('OP2', 'Despesa', 45000, 'Previsto'),
+      // OP3 concluída: lucro 8.000 não entra na carteira.
+      lanc('OP3', 'Receita', 20000, 'Realizado'), lanc('OP3', 'Despesa', 12000, 'Realizado')]
+  };
+  const L = W.lucroEmCarteira(db, 'todas', '2026-12-06');
+  ok(perto(L.total, 35000) && L.n === 2, `lucro em carteira = 30.000 + 5.000 = R$ 35.000 em 2 operações (deu ${L.total}, n ${L.n})`);
+  ok(perto(L.recebido, 60000), 'mostra o já recebido como adiantamento (R$ 60.000) — não é lucro');
+  ok(perto(L.saldoRealizar, 45000), 'saldo de caixa a realizar fica separado: (40.000 − 0) + (50.000 − 45.000) = R$ 45.000');
+  ok(perto(L.margem, 35000 / 150000, 1e-9), 'margem = lucro ÷ receita');
+  const todas = W.carteiraOps(db, 'todas', 'todas', '2026-12-06').total;
+  ok(perto(todas.lucro, 43000) && perto(todas.lucroAberto, 35000) && perto(todas.lucro - todas.lucroAberto, 8000), 'Resultado por operação: total 43.000 = em andamento 35.000 + concluídas 8.000');
+}
+
+console.log('\nBloco 5 — PIS/COFINS/IPI resultante (direta):');
+{
+  const q0 = () => ({ id: 'q5', status: 'draft', fields: Object.assign({}, C.PADRAO, { tipoOp: 'direta', cliente: 'Teste', ufDestino: 'CE', txDesp: '5.4', txFrete: '5.5', pctInv: '100', icmsEnt: '1.6', icmsDest: '4', pisS: '1.65', cofS: '7.6', ipiS: '0', mkp: '0', freteUSD: '3000', seguro: '500', capatazia: '1200', transporte: '2000', siscomex: '416.46', afrmm: '500', honorarios: '1630', margemPct: '20' }),
+    items: [Object.assign(C.ITEM_PADRAO(), { d: 'Máquina', ncm: '84271019', q: 2, u: 9000, p: 3000, ii: 14, ipi: 0 })], exps: [{ l: 'Armazenagem', v: 900 }] });
+  const R = C.calcular(q0()), s = R.saida;
+  ok(s && !s.legado, 'rascunho já calcula na regra de 06/12');
+  ok(perto(s.base, s.nfProdutos - s.icms) && perto(s.icms, s.nfProdutos * 0.04), 'base = produtos − ICMS destacado (ICMS por dentro, 4%)');
+  ok(perto(s.pis, s.base * 0.0165) && perto(s.cofins, s.base * 0.076), 'PIS 1,65% e COFINS 7,6% sobre a base sem ICMS');
+  ok(perto(s.resultante - s.creditoAcumulado, s.pis + s.cofins + s.ipi - s.creditos) && s.resultante >= 0, 'resultante = débitos − créditos; negativa vira 0 e o resto é crédito acumulado');
+  const q765 = q0(); q765.fields.cofS = '7.65';
+  ok(perto(C.calcular(q765).saida.cofins, s.cofins), 'rascunho gravado com o 7,65 antigo calcula com 7,6');
+
+  // Aprovada antes de 06/12: não muda sozinha.
+  const qa = q0(); qa.status = 'ok';
+  const Ra = C.calcular(qa);
+  ok(Ra.saida.legado && C.pisCofinsLegadoDe(qa), 'aprovada antes de 06/12 continua na conta antiga');
+  const fin = [{ _id: 'l1', op: 'OP5', tipo: 'Despesa', valor: 1234.56, status: 'Previsto' }], finAntes = JSON.stringify(fin);
+  const db = { quotes: { q5: qa }, fin };
+  const L = C.diferencasPisCofins(db);
+  ok(L.length === 1 && L[0].id === 'q5' && perto(L[0].preco, Ra.preco) && perto(L[0].custoAntes, Ra.custoReal) && perto(L[0].custoDepois, R.custoReal, 0.05), 'a lista mostra preço aprovado, custo antes e custo pela regra nova');
+  ok(qa.status === 'ok' && !qa.regraPisCofins0612 && JSON.stringify(fin) === finAntes, 'listar não grava nada');
+  const r = C.aplicarRegraPisCofins(qa, 'Samir', '2026-12-07T10:00:00Z');
+  const Rd = C.calcular(qa, { modo: qa.margemModo === 'brl' ? 'brl' : 'pct' });
+  ok(r.ok && !Rd.saida.legado && perto(Rd.preco, Ra.preco, 0.05), 'aplicar (decisão do Samir): regra nova com o preço aprovado mantido');
+  ok(perto(Rd.margem, Ra.preco - Rd.custoReal - (Rd.st || 0), 0.05) && perto(L[0].margemDepois, Rd.margem, 0.05) && qa.regraPisCofins0612.antes.custoAntes === L[0].custoAntes, 'a margem absorve a diferença; a conta anterior fica guardada na cotação');
+  ok(JSON.stringify(fin) === finAntes && !C.diferencasPisCofins(db).length, 'lançamentos não mudam e a cotação sai da lista');
+
+  // Aprovada a partir de 06/12 (por cliente): já na regra nova.
+  const qm = q0(); C.adicionarCliente(qm); qm.clientes[1] = Object.assign({}, qm.clientes[0], { id: 'c2', nome: 'Outro', status: undefined });
+  qm.items.push(Object.assign(C.ITEM_PADRAO(), { d: 'Peça', ncm: '84271019', q: 1, u: 5000, p: 800, ii: 14, clienteId: 'c2' }));
+  qm.clientes.forEach(c => { const cc = C.calcularPorCliente(qm).clientes.find(x => x.id === c.id); Object.assign(c, C.desemSugerir(cc.q, cc.R)); });
+  qm.aceitaRateioSemMedida = true;
+  const ap = C.aprovarCliente(qm, qm.clientes[0].id, 'Samir', '2026-12-07T10:00:00Z');
+  const rm = C.calcularPorCliente(qm);
+  ok(ap.ok && qm.clientes[0].regraPisCofins0612 && !rm.clientes[0].R.saida.legado && !rm.travas.length, 'aprovar um cliente hoje grava a regra nova e o contêiner fecha sem trava');
+}
+
+console.log(`\n${passou} verificações passaram, ${falhou} falharam.`);
+process.exit(falhou ? 1 : 0);

@@ -66,6 +66,8 @@
         <div class="kpi"><span class="lbl">Aguardando o Samir</span><span class="v">${n('wait')}</span><span class="d ${n('wait') ? 'bad' : 'good'}">${n('wait') ? 'aprovar a margem' : 'nada pendente'}</span></div>
         <div class="kpi"><span class="lbl">Aprovadas</span><span class="v">${n('ok')}</span><span class="d">proposta liberada</span></div>
         <div class="kpi"><span class="lbl">Aprovadas no mês</span><span class="v">${aprovMes.length}</span><span class="d">${W.fmtBRLk(aprovMes.reduce((a, q) => a + (+q.preco || 0), 0))}</span></div></div>
+      ${podeAprovar() && nPisCofinsAntigo() ? `<div class="box" style="border-left:4px solid var(--warn,#d97706)"><div class="box-h"><h2>PIS/COFINS da saída: ${nPisCofinsAntigo()} cotação(ões) aprovada(s) na conta antiga</h2><button class="btn" id="cpc0612">Ver diferenças</button></div>
+        <p class="note">Desde 06/12 a base é a NF de saída exibida, sem o ICMS, com COFINS de 7,6%. Rascunhos já calculam assim. As aprovadas e os lançamentos não mudam sozinhos: você decide uma a uma, com o preço aprovado mantido.</p></div>` : ''}
       <div class="box"><div class="box-h"><h2>Cotações salvas</h2><span class="note">${lista.length} de ${H.db.qindex.length}</span></div>
         ${lista.length ? `<div class="tw"><table><thead><tr><th>Nº</th><th>Cliente</th><th>Mercadoria</th><th>Tipo</th><th class="num">Preço</th><th>Situação</th><th>Criada por</th><th></th></tr></thead><tbody>
         ${lista.map(({ q, s }) => { const f = s.fields || {}; return `<tr class="click" data-q="${esc(q.id)}"><td class="mono"><b>${esc(f.opNum || '—')}</b></td><td>${esc(q.cliente || f.cliente || '—')}</td><td>${esc(f.mercadoria || '—')}</td>
@@ -79,9 +81,33 @@
     const fl = el.querySelector('#cflag');
     if (fl) fl.onclick = () => { const p = H.db.hubPainel = H.db.hubPainel || {}; p._flags = Object.assign({}, p._flags, { multiCliente: !W.multiClienteLigado(H.db) }); H.salvar(); H.toast(W.multiClienteLigado(H.db) ? 'Vários clientes: <b>ligado</b>.' : 'Vários clientes: <b>desligado</b>. As cotações com vários clientes ficam só para leitura.'); H.render(); };
     el.querySelector('#cqn').onclick = () => { ed = nova(); editando = false; modo = 'pct'; H.ir('cotacoes', 'nova'); };
+    const pc = el.querySelector('#cpc0612'); if (pc) pc.onclick = difPisCofins;
     el.querySelectorAll('tr[data-q]').forEach(r => r.onclick = e => { if (e.target.closest('[data-del]')) return; H.ir('cotacoes', r.dataset.q); });
     el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => arquivar(b.dataset.del));
   };
+
+  /* 06/12 · 5.4: aprovadas ainda na conta antiga de PIS/COFINS da saída. A lista só mostra; aplicar é decisão do Samir. */
+  const nPisCofinsAntigo = () => (H.db.qindex || []).filter(x => x && x.status === 'ok' && W.pisCofinsLegadoDe((H.db.quotes || {})[x.id])).length;
+  function difPisCofins() {
+    const L = W.diferencasPisCofins({ quotes: Object.fromEntries((H.db.qindex || []).filter(x => x && x.id && H.db.quotes[x.id]).map(x => [x.id, H.db.quotes[x.id]])) });
+    const pct = v => (v == null ? '—' : (v * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%');
+    const tot = k => L.reduce((s, x) => s + x[k], 0);
+    const m = H.modal('PIS/COFINS da saída — aprovadas na conta antiga', L.length ? `<p class="note" style="margin-bottom:8px">Custo pela regra de 06/12 com o <b>preço aprovado mantido</b>: a diferença sai da margem. Aplicar grava só na cotação (a conta anterior fica guardada nela). Lançamentos e parcelas não mudam.</p>
+      <div class="tw"><table><thead><tr><th>Nº</th><th>Cliente</th><th class="num">Preço</th><th class="num">Custo antes</th><th class="num">Custo novo</th><th class="num">Diferença</th><th class="num">Margem antes</th><th class="num">Margem nova</th><th></th></tr></thead><tbody>
+      ${L.map(x => `<tr><td class="mono">${esc(x.opNum || '—')}</td><td>${esc(x.cliente || '—')}</td><td class="num">${fmt(x.preco)}</td><td class="num">${fmt(x.custoAntes)}</td><td class="num">${fmt(x.custoDepois)}</td>
+        <td class="num ${x.dif > 0 ? 'bad' : 'good'}">${x.dif > 0 ? '+' : ''}${fmt(x.dif)}</td><td class="num">${fmt(x.margemAntes)}<br><small class="note">${pct(x.preco ? x.margemAntes / x.preco : null)}</small></td><td class="num">${fmt(x.margemDepois)}<br><small class="note">${pct(x.preco ? x.margemDepois / x.preco : null)}</small></td>
+        <td style="white-space:nowrap"><button class="btn sm" data-abre="${esc(x.id)}">Abrir</button> <button class="btn pri sm" data-aplica="${esc(x.id)}">Aplicar</button></td></tr>`).join('')}
+      </tbody><tfoot><tr><td colspan="2"><b>Total</b></td><td class="num">${fmt(tot('preco'))}</td><td class="num">${fmt(tot('custoAntes'))}</td><td class="num">${fmt(tot('custoDepois'))}</td><td class="num">${fmt(tot('dif'))}</td><td class="num">${fmt(tot('margemAntes'))}</td><td class="num">${fmt(tot('margemDepois'))}</td><td></td></tr></tfoot></table></div>`
+      : '<p>Nenhuma diferença: todas as aprovadas já estão na regra de 06/12.</p>', '<button class="btn" data-x>Fechar</button>');
+    m.querySelectorAll('[data-abre]').forEach(b => b.onclick = () => { H.fecharModal(); H.ir('cotacoes', b.dataset.abre); });
+    m.querySelectorAll('[data-aplica]').forEach(b => b.onclick = () => {
+      const q = H.db.quotes[b.dataset.aplica]; if (!q) return;
+      const r = W.aplicarRegraPisCofins(q, eu());
+      if (!r.ok) return H.toast('⛔ ' + esc(r.msg));
+      H.salvar(); H.toast(`Regra de 06/12 aplicada em <b>${esc(r.diferenca.opNum || r.diferenca.cliente || q.id)}</b>: preço mantido, margem ${fmt(r.diferenca.margemAntes)} → ${fmt(r.diferenca.margemDepois)}.`);
+      H.fecharModal(); difPisCofins(); H.render();
+    });
+  }
 
   /* Arquivar tira da lista (qindex); a cotação continua em quotes e o
      sistema atual e o histórico seguem achando. Nada é apagado. */
@@ -702,6 +728,8 @@
     if (errs.length) return H.toast('⛔ <b>Não aprova com desembolso furado:</b> ' + esc(errs[0]));
     if (!fixarCambio()) return;
     ed.aprovadoPor = eu(); ed.status = 'ok';
+    /* Aprovada a partir de 06/12: já na regra nova de PIS/COFINS da saída (a antiga fica só para as aprovadas antes). */
+    if (!ed.regraPisCofins0612) ed.regraPisCofins0612 = { em: new Date().toISOString(), por: eu(), motivo: 'aprovada na regra de 06/12' };
     const anterior = H.db.quotes[ed.id];
     // Aprovar é gravar o status novo sobre a mesma cotação: passa pela regra sem o bloqueio de "aprovada".
     if (anterior) H.db.quotes[ed.id] = Object.assign({}, anterior, { status: 'wait' });

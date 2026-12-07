@@ -115,7 +115,7 @@ console.log('\nCotação com vários clientes vira mãe e filhas:');
   ok(rm.clientes[0].R.tri === null && !!rm.clientes[1].R.tri, 'uma filha contribuinte (direta pela SF) e outra não contribuinte (via J&T) no mesmo contêiner');
   q.clientes.forEach(c => { const cc = rm.clientes.find(x => x.id === c.id); Object.assign(c, W.desemSugerir(cc.q, cc.R)); });
   const d = W.prepararBanco({ ops: [], fin: [], docs: [], checklists: {}, opStatusHist: [], crmOps: [], crm: [], quotes: { qm: q } });
-  q.clientes.forEach(c => { c.status = 'ok'; });
+  q.clientes.forEach(c => { c.status = 'ok'; c.regraPisCofins0612 = true; }); // aprovado como no aprovarCliente (regra de PIS/COFINS de 06/12)
   const r = W.criarOperacoesDaMulti(d, q, { maeId: 'op40', por: 'Samir', hoje: '2026-11-06', agora: T });
   ok(r.ok && W.ehMae(r.mae) && r.mae.id === 'OP40' && r.filhas.length === 2 && r.filhas[0].id === 'OP40.1' && r.filhas[1].maeId === 'OP40', 'cria a mãe OP40 e as filhas OP40.1 e OP40.2');
   ok(r.filhas[0].estruturaFiscal === 'sf' && r.filhas[1].estruturaFiscal === 'jt', 'cada filha guarda a estrutura fiscal: SF para o contribuinte, J&T para o outro');

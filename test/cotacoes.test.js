@@ -70,7 +70,9 @@ const CHAVES_TRI = ['P', 'nfSF', 'nfJT', 'difal', 'icmsES', 'custoGrupo', 'dEff'
   const Rm = C.calcular(qm);
   // CIF 55.300 · II 10,8% = 5.972,40 · PIS 2,1% = 1.161,30 · COFINS 9,65% = 5.336,45 · créditos voltam como resultante negativa
   ok(igual(Rm.compra, 55300) && igual(Rm.__ii, 5972.4) && igual(Rm.__pis, 1161.3) && igual(Rm.__cof, 5336.45), 'conferida à mão: compra 55.300, II 5.972,40, PIS 1.161,30, COFINS 5.336,45');
-  ok(igual(Rm.custoReal, 55300 + 5972.4 + 1161.3 + 5336.45 - 1161.3 - 5336.45) && igual(Rm.preco, Rm.custoReal * 1.25) && Rm.st === 0, 'custo real = compra + impostos − créditos de PIS/COFINS (sem saída); preço = custo + 25%; sem DIFAL');
+  ok(igual(Rm.custoReal, 55300 + 5972.4 + 1161.3 + 5336.45) && igual(Rm.resultante, 0) && igual(Rm.saida.creditoAcumulado, 1161.3 + 5336.45) && igual(Rm.preco, Rm.custoReal * 1.25) && Rm.st === 0, 'sem PIS/COFINS de saída: resultante zero e os créditos ficam como crédito acumulado (06/12: não viram custo negativo); preço = custo + 25%; sem DIFAL');
+  const RmL = C.calcular(qm, { pisCofinsLegado: true });
+  ok(igual(RmL.custoReal, 55300 + 5972.4) && RmL.saida.legado, 'conta antiga (só para cotação aprovada): créditos voltavam como resultante negativa');
 
   console.log('\nCópia do motor triangular:');
   const semCR = t => t.replace(/\r\n/g, '\n');   // o Git do Windows pode trocar LF por CRLF no checkout

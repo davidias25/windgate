@@ -45,7 +45,11 @@ function diagonal(extra){
     freteTerrestreBrl: 6000.00,
     servicoWindgateBrl: 60000.00,
     usuario: 'teste'
-  }, extra || {});
+  }, extra || {}, {
+    /* A âncora reproduz a planilha antiga: PIS/COFINS da saída na conta de antes de 06/12 (base cheia, COFINS 7,65%).
+       A regra de 06/12 tem a seção própria no fim. */
+    opcoes: Object.assign({ pisCofinsLegado: true }, (extra || {}).opcoes)
+  });
 }
 
 secao('Caso Diagonal — bloco 1 (importação)');
@@ -417,6 +421,19 @@ secao('★ Trava do piso aparece na tela quando o mark-up derruba a saída');
   assert(/NF de saída abaixo do piso/.test(avisos), '★ a trava do piso aparece para quem está cotando');
   set('mkSF', 2000); app.calc();
   assert(!/abaixo do piso/.test(app.document.getElementById('triAvisos').innerHTML), 'e some quando volta ao normal');
+}
+
+secao('Regra de 06/12 — PIS/COFINS/IPI da saída sobre a NF exibida, sem ICMS');
+{
+  const r = tri(diagonal({ opcoes: { pisCofinsLegado: false } })), b3 = r.bloco3, b4 = r.bloco4;
+  perto(b4.baseSaida, b3.nfSaida - b3.icmsDestacado, '★ base = NF SF → JeT − ICMS destacado (240.961,07)', 0.01);
+  perto(b4.PISsai, 240961.07 * 0.0165, 'PIS 1,65% sobre a base sem ICMS', 0.01);
+  perto(b4.COFsai, 240961.07 * 0.076, '★ COFINS 7,6% (não 7,65%)', 0.01);
+  perto(b4.resultante, 3975.86 + 18313.04 - 19944.34, 'resultante SF = débitos − créditos da importação (2.344,56)', 0.02);
+  perto(b4.jet.creditos, (b3.nfSaida - b3.icmsDestacado) * 0.0925 + b4.IPIsai, 'crédito JeT = (NF SF → JeT − ICMS) × 9,25% + IPI destacado', 0.01);
+  assert(b4.jet.resultante >= 0 && b4.jet.creditoAcumulado >= 0 && !b4.legado, 'resultante da JeT nunca negativa; o excedente é crédito acumulado');
+  const neg = tri(diagonal({ opcoes: { pisCofinsLegado: false }, itens: [{ descricao: 'C', ncm: '9406.90.0090', qtd: 1, valorUnitarioUsd: 32214, ii: 20, ipi: 0, pisImp: 6, cofinsImp: 25 }] }));
+  assert(neg.bloco4.resultante >= 0 && neg.bloco4.creditoAcumulado > 0 && neg.bloco4.resultante === 0, 'créditos da importação (PIS 6% + COFINS 25%, fictícios) maiores que os débitos: resultante 0 e o resto vira crédito acumulado');
 }
 
 console.log(`\n${passou} verificações passaram, ${falhas} falharam.`);

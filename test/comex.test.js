@@ -53,7 +53,7 @@ const perto = (a, b, t) => Math.abs(a - b) < (t || 0.01);
       items: [{ d: 'Item A', q: 100, u: 300, p: 20, ii: 14, ipi: 5, pis: 2.1, cofins: 9.65 }], exps: [{ l: 'Armazenagem', v: 900 }] };
     const tri = JSON.parse(JSON.stringify(base)); tri.id = 'q10'; tri.fields.tipoOp = 'triangular'; tri.fields.opNum = 'OP91';
     [['direta', base], ['triangular', tri]].forEach(([nome, q]) => {
-      const R = C.calcular(q), s = C.desemSugerir(q, R); Object.assign(q.fields, s); q.preco = R.preco; q.status = 'ok';
+      const R = C.calcular(q), s = C.desemSugerir(q, R); Object.assign(q.fields, s); q.preco = R.preco; q.status = 'ok'; q.regraPisCofins0612 = { em: '2026-12-06' };
       const cq2 = W.custoCotacao(q), custoMotor = R.tri ? R.tri.custoGrupo : R.custoReal + (R.st || 0);
       ok(perto(cq2.total, custoMotor), nome + ': custo da cotação com imposto de venda é o mesmo do motor');
       ok(perto((q.preco - cq2.total) / q.preco, (R.margem) / R.preco, 1e-9), nome + ': margem prevista no Custeio é a margem real da cotação');

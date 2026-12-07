@@ -65,13 +65,16 @@ console.log('\nRegressão das cotações:');
 const golden = JSON.parse(fs.readFileSync(GOLDEN, 'utf8'));
 /* DIFAL do 52/91 corrigido em 24/11 ((carga ÷ interna) × (interna − 4%), SEFAZ-CE): com a conta antiga as fotos
    batem centavo a centavo; com a nova, só mudam as triangulares que têm item 52/91 e o que depende do DIFAL. */
-const LEG = { difal5291Legado: true };
+/* PIS/COFINS de saída corrigidos em 06/12 (base = NF exibida − ICMS; COFINS 7,6%; perna da JeT): pisCofinsLegado refaz a conta antiga. */
+const LEG = { difal5291Legado: true, pisCofinsLegado: true }, PC_ANTIGO = { pisCofinsLegado: true };
 const tem5291 = q => q.fields.tipoOp === 'triangular' && (q.items || []).some(it => it && it.c5291);
 const dif = golden.filter(([id, r], i) => !iguais(resultado(geradas[i], LEG), r)).map(x => x[0]);
 ok(golden.length === 200 && !dif.length, '200 cotações geradas (direta e triangular): com a conta antiga do 52/91, nenhum número mudou' + (dif.length ? ' — mudou: ' + dif.slice(0, 5).join() : ''));
-const mudaram = golden.filter(([id, r], i) => !iguais(resultado(geradas[i]), r)).map(x => x[0]), esperadas = geradas.filter(tem5291).map(q => q.id);
+const mudaram = golden.filter(([id, r], i) => !iguais(resultado(geradas[i], PC_ANTIGO), r)).map(x => x[0]), esperadas = geradas.filter(tem5291).map(q => q.id);
 ok(mudaram.length > 0 && mudaram.every(id => esperadas.includes(id)), `com a conta nova, só mudam triangulares com 52/91 (${mudaram.length} de ${esperadas.length})`);
-ok(golden.every(([id, r], i) => tem5291(geradas[i]) || iguais(resultado(geradas[i]), r)), 'direta e triangular sem 52/91: nenhum número mudou');
+ok(golden.every(([id, r], i) => tem5291(geradas[i]) || iguais(resultado(geradas[i], PC_ANTIGO), r)), 'direta e triangular sem 52/91: nenhum número mudou');
+const comRegraNova = golden.filter(([id, r], i) => !iguais(resultado(geradas[i], { difal5291Legado: true }), r)).length;
+ok(comRegraNova > 0, `PIS/COFINS de saída de 06/12: só muda o que depende da saída (${comRegraNova} de 200 cotações em rascunho mudam; as aprovadas ficam na conta antiga)`);
 
 if (fs.existsSync(FOTO)) {
   const foto = JSON.parse(fs.readFileSync(FOTO, 'utf8')), reais = cotacoesReais();
