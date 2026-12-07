@@ -107,17 +107,17 @@
     const despExtra = (Array.isArray(q.exps) ? q.exps : []).reduce((s, e) => s + numF(e && e.v), 0);
     const v = { fob: fobBRLtot, frete: freteBRL, seguro, impostos: II + IPI + PIS + COF + ICMSent, porto: despExtra + sisc + afrmm + honor + capat, nacional: terrestre, impVenda: 0 };
     /* Imposto de venda: resultante de saída e DIFAL, lidos do motor.
-       Triangular: as parcelas do custo do grupo. Direta: o resultante; o DIFAL/ST o cliente paga à parte,
-       então entra dos dois lados (preço e custo) e não aparece como lucro nem como saída de caixa. */
+       Triangular: as parcelas do custo do grupo. Direta: o resultante. O DIFAL/ST que o cliente recolhe direto (06/12 · 4.5)
+       não entra em nenhum dos dois lados: nem no custo nem na receita, que é a do contrato. */
     let difalCliente = 0, R = null;
     try { R = q._RCliente || motorCotacao().calcular(q); } catch (e) { R = null; }
     if (R && R.tri) {
       const parc = R.tri.apuracao.bloco6.parcelas, de = re => parc.filter(([n]) => re.test(n)).reduce((a, [, x]) => a + x, 0);
       Object.assign(v, { fob: de(/^FOB/), frete: de(/^Frete internacional/), seguro: de(/^Seguro/), impostos: de(/^Impostos de importa/), porto: de(/^Despesas de nacional/), nacional: de(/^Frete terrestre/), impVenda: de(/^Resultante|^ICMS l[ií]quido|^DIFAL/) });
-    } else if (R) { difalCliente = R.st || 0; v.impVenda = (R.resultante || 0) + difalCliente; }
+    } else if (R) { difalCliente = R.st || 0; v.impVenda = R.resultante || 0; }
     /* Filha: frete, seguro e despesas pelo rateio comercial; o resto segue o cálculo fiscal do cliente. */
     if (q._custoPor) { const p = q._custoPor; Object.assign(v, { frete: p.frete, seguro: p.seguro, porto: p.capatazia + p.siscomex + p.afrmm + p.honorarios + p.demais, nacional: p.terrestre }); }
-    return { valores: v, total: Object.values(v).reduce((a, b) => a + b, 0), fobUSD, freteUSD: N('freteUSD'), taxa: txD, taxaFrete: txF, preco: numF(q.preco), difalCliente, tributos: { II, IPI, PIS, COF, ICMS: ICMSent } };
+    return { valores: v, total: Object.values(v).reduce((a, b) => a + b, 0), fobUSD, freteUSD: N('freteUSD'), taxa: txD, taxaFrete: txF, preco: numF(q.preco), precoContrato: numF(q.preco) - difalCliente, difalCliente, tributos: { II, IPI, PIS, COF, ICMS: ICMSent } };
   }
   /* Capacidade padrão, editável na operação-mãe. */
   const CAPACIDADE_CONTEINER = [[/20/, 33, 28000], [/H[QC]/i, 76, 26500], [/40/, 67, 26500]];
@@ -201,6 +201,8 @@
     const simulado = vazio(); if (cq) Object.assign(simulado, cq.valores);
     const cus = o.custeio || {};
     const previsto = vazio(); Object.assign(previsto, cus.previsto || (cq ? cq.valores : {}));
+    /* Previsto aprovado antes de 06/12 levava o DIFAL do cliente no imposto de venda: sai na leitura (o gravado fica como está). */
+    if (cus.previsto && !cus.semDifalCliente0612 && cq && cq.difalCliente > 0) previsto.impVenda = Math.max(0, previsto.impVenda - cq.difalCliente);
     const fobUSD = num(cus.fobUSD) || (cq ? cq.fobUSD : 0), freteUSD = num(cus.freteUSD) || (cq ? cq.freteUSD : 0);
     const taxaPrevista = num(cus.taxaPrevista) || (cq ? cq.taxa : 0);
     const realizado = vazio(), aPagar = vazio(), receita = { prevista: 0, recebida: 0 };
@@ -229,16 +231,16 @@
     const impactoAberto = ptax && taxaPrevista ? Math.max(0, usdAberto - usdRemessas) * (ptax - taxaPrevista) : 0;
     const soma = o2 => Object.values(o2).reduce((a, b) => a + b, 0);
     const totPrev = soma(previsto), totReal = soma(realizado), totAPagar = soma(aPagar);
-    // DIFAL que o cliente paga à parte fica fora das parcelas: volta para a receita e para o custo lançado, sem virar lucro.
+    // DIFAL que o cliente recolhe direto (ex.: OP25, Roma Ceará): fora das parcelas, fora da receita e fora do custo. A margem é sobre o contrato.
     const difalFora = cq ? cq.difalCliente || 0 : 0, receitaLancada = receita.prevista + receita.recebida;
-    const receitaTotal = (receitaLancada ? receitaLancada + difalFora : 0) || (cq ? cq.preco : 0) || num(cus.receitaPrevista);
+    const receitaTotal = receitaLancada || (cq ? cq.precoContrato : 0) || num(cus.receitaPrevista);
     // Projetado por classe: o que já foi lançado (pago + a pagar); classe ainda sem lançamento
     // continua valendo o previsto, para a margem não parecer melhor do que é. Operação
     // encerrada vale só o lançado.
     const encerrada = !W.ativa(o);
     // Cronograma por classe já lançado: o imposto de venda está nele (ou virou crédito na linha de impostos), e não volta a valer o previsto.
     const cronoPorClasse = lancOp(db, opId).some(l => l.custo && String(l.origem || '').startsWith('cotacao:'));
-    const proj0 = k => { const lanc = realizado[k] + aPagar[k], venda = k === 'impVenda'; return lanc > 0.005 || encerrada || (venda && cronoPorClasse) ? lanc + (venda ? difalFora : 0) : previsto[k]; };
+    const proj0 = k => { const lanc = realizado[k] + aPagar[k], venda = k === 'impVenda'; return lanc > 0.005 || encerrada || (venda && cronoPorClasse) ? lanc : previsto[k]; };
     /* Com remessas cadastradas na cláusula, a fábrica vale o câmbio real ou US$ × PTAX do dia × (1 + spread). */
     const cambio = typeof W.remessasDaOp === 'function' ? W : (typeof require === 'function' ? require('./cambio-regras.js') : null);
     const rems = cambio ? cambio.remessasDaOp(db, opId, ptax) : [];
@@ -447,7 +449,7 @@
   /** Aprova o previsto da operação (foto do custo na hora da aprovação). */
   function aprovarPrevisto(db, opId, valores, extra, por, agora) {
     const o = (db.ops || []).find(x => x && x.id === opId); if (!o) return null;
-    o.custeio = Object.assign({}, o.custeio || {}, extra || {}, { previsto: Object.assign(vazio(), valores), aprovadoPor: por || '', aprovadoEm: agora || new Date().toISOString() });
+    o.custeio = Object.assign({}, o.custeio || {}, extra || {}, { previsto: Object.assign(vazio(), valores), semDifalCliente0612: true, aprovadoPor: por || '', aprovadoEm: agora || new Date().toISOString() });
     return o.custeio;
   }
 

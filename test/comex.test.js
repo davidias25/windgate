@@ -43,7 +43,7 @@ const perto = (a, b, t) => Math.abs(a - b) < (t || 0.01);
   ok(c.temCotacao && perto(c.simulado, 7735 + iv) && perto(c.previsto, 7735 + iv), 'sem previsto aprovado, o previsto parte do simulado da cotação');
   ok(perto(c.realizado, 6200) && perto(c.aPagar, 2000), 'realizado R$ 6.200 (fábrica + frete) e a pagar R$ 2.000 (impostos + porto)');
   ok(perto(c.usdFechado, 1000) && perto(c.usdAberto, 200) && perto(c.variacaoCambial, 200) && perto(c.impactoAberto, 80), 'câmbio: US$ 1.000 fechados a 5,20 (+R$ 200) e US$ 200 abertos pela PTAX 5,40 (+R$ 80)');
-  ok(perto(c.projetado, 8280 + iv) && perto(c.receita, 10000 + dfc) && perto(c.margemProjetada, (10000 + dfc - 8280 - iv) / (10000 + dfc)), 'custo projetado R$ 8.280 + imposto de venda, contra a receita mais o DIFAL pago pelo cliente');
+  ok(perto(c.projetado, 8280 + iv) && perto(c.receita, 10000) && perto(c.margemProjetada, (10000 - 8280 - iv) / 10000) && dfc > 0, 'custo projetado R$ 8.280 + imposto de venda, contra a receita do contrato (o DIFAL que o cliente recolhe fica fora dos dois lados — 06/12)');
   ok(perto(c.desvio, (8280 - 7735) / (7735 + iv), 1e-6), 'desvio do custo contra o previsto');
 
   console.log('\nPrevisto e Custeio por classe:');
@@ -54,15 +54,15 @@ const perto = (a, b, t) => Math.abs(a - b) < (t || 0.01);
     const tri = JSON.parse(JSON.stringify(base)); tri.id = 'q10'; tri.fields.tipoOp = 'triangular'; tri.fields.opNum = 'OP91';
     [['direta', base], ['triangular', tri]].forEach(([nome, q]) => {
       const R = C.calcular(q), s = C.desemSugerir(q, R); Object.assign(q.fields, s); q.preco = R.preco; q.status = 'ok'; q.regraPisCofins0612 = { em: '2026-12-06' };
-      const cq2 = W.custoCotacao(q), custoMotor = R.tri ? R.tri.custoGrupo : R.custoReal + (R.st || 0);
+      const cq2 = W.custoCotacao(q), custoMotor = R.tri ? R.tri.custoGrupo : R.custoReal, stC = R.tri ? 0 : R.st || 0; // 06/12 · 4.5: o DIFAL que o cliente recolhe fica fora do custo e da receita
       ok(perto(cq2.total, custoMotor), nome + ': custo da cotação com imposto de venda é o mesmo do motor');
-      ok(perto((q.preco - cq2.total) / q.preco, (R.margem) / R.preco, 1e-9), nome + ': margem prevista no Custeio é a margem real da cotação');
+      ok(perto((q.preco - stC - cq2.total) / (q.preco - stC), R.margem / (R.preco - stC), 1e-9), nome + ': margem prevista no Custeio é a margem real da cotação, sobre a receita do contrato');
       const r = C.operacaoDaCotacao({ ops: [], fin: [] }, q, R, 'Samir', '2026-11-06');
       const desp3 = r.lancamentos.filter(l => l.tipo === 'Despesa' && l.desc.startsWith('3º'));
       ok(desp3.length >= 4 && desp3.every(l => W.CLASSE_ROTULO[l.custo]) && perto(desp3.reduce((a, l) => a + l.valor, 0), +C.desemOuts(q, R).o3.toFixed(2)), nome + ': 3ª despesa separada por classe, com o campo custo, e a soma é a dos custos de chegada');
       const d = { ops: [Object.assign({ status: 'producao', quoteId: q.id }, r.op)], fin: r.lancamentos, quotes: { [q.id]: q } };
       const cc = W.custeioOp(d, r.id);
-      ok(perto(cc.margemProjetada, R.margem / R.preco, 0.001), nome + ': com o cronograma lançado, a margem do Custeio continua a real (' + (cc.margemProjetada * 100).toFixed(1) + '%)');
+      ok(perto(cc.margemProjetada, R.margem / (R.preco - stC), 0.001), nome + ': com o cronograma lançado, a margem do Custeio continua a real (' + (cc.margemProjetada * 100).toFixed(1) + '%)');
       ok(r.lancamentos.filter(l => l.tipo === 'Despesa' && l.desc.startsWith('1º')).every(l => l.custo === 'fob'), nome + ': fábrica gravada como FOB');
     });
     const velho = 'Custos de chegada — impostos, frete e despesas';

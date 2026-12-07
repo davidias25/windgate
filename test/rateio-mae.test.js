@@ -123,10 +123,10 @@ console.log('\nCotação com vários clientes vira mãe e filhas:');
   ok(!d.fin.some(l => l.op === 'OP40'), 'nada é lançado na mãe');
   ok(d.fin.filter(l => l.op === 'OP40.1' && l.tipo === 'Receita').length === 3, 'as parcelas são de cada filha');
   const cFilhas = r.filhas.map(f => W.custeioOp(d, f.id));
-  const custoCli = i => rm.clientes[i].custo + (rm.clientes[i].R.tri ? 0 : rm.clientes[i].R.st || 0);
-  ok(perto(cFilhas[0].simulado, custoCli(0), 0.01), 'filha contribuinte: o simulado é o custo do cliente (com o DIFAL pago à parte)');
+  const custoCli = i => rm.clientes[i].custo; // 06/12 · 4.5: o DIFAL que o cliente recolhe não entra no custo
+  ok(perto(cFilhas[0].simulado, custoCli(0), 0.01), 'filha contribuinte: o simulado é o custo do cliente (sem o DIFAL que ele recolhe)');
   ok(perto(cFilhas[1].simulado, custoCli(1), 0.01), 'filha não contribuinte: o simulado é o custo do cliente');
-  const m1 = rm.clientes[0].R.margem / rm.clientes[0].R.preco, m2 = rm.clientes[1].R.margem / rm.clientes[1].R.preco;
+  const rc = i => rm.clientes[i].R.preco - (rm.clientes[i].R.tri ? 0 : rm.clientes[i].R.st || 0), m1 = rm.clientes[0].R.margem / rc(0), m2 = rm.clientes[1].R.margem / rc(1);
   ok(perto(cFilhas[0].margemProjetada, m1, 0.002) && perto(cFilhas[1].margemProjetada, m2, 0.002), `com o previsto lançado, a margem de cada filha é a da cotação (${(cFilhas[0].margemProjetada * 100).toFixed(1)}% e ${(cFilhas[1].margemProjetada * 100).toFixed(1)}%)`);
   const qtd = d.fin.length, r2 = W.criarOperacoesDaMulti(d, q, { maeId: 'OP40', por: 'Samir', hoje: '2026-12-01', agora: T });
   ok(r2.ok && r2.jaLancado && d.fin.length === qtd && d.ops.length === 3, 'repetir não duplica operação nem lançamento');
