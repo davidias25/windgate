@@ -85,6 +85,28 @@ console.log('\nBloco 4.1 — PTAX automática (antes das 13h, a do dia útil ant
   ok(!cb.atualizarBanco(dm, cb.interpretar(serie, br('2026-12-07', 16))) && dm.ptax.manual, 'PTAX manual informada depois da cotação oficial não é sobrescrita');
 }
 
+console.log('\nBloco 4.2–4.4 — Custeio pela PTAX do dia (simulada +5%), lançamentos intocados:');
+{
+  const WX = Object.assign({}, W, require('../public/hub/js/cambio-regras.js'));
+  const q = { id: 'qd', status: 'ok', fields: { opNum: 'OP8', tipoOp: 'direta', ufDestino: 'CE', txFrete: '5.5', txDesp: '5', pctInv: '100', icmsEnt: '0', icmsDest: '4', pisS: '1.65', cofS: '7.6', ipiS: '0', freteUSD: '2000', seguro: '0', capatazia: '0', siscomex: '100', afrmm: '0', honorarios: '0', transporte: '0', margemPct: '20' },
+    items: [{ q: 10, u: 1000, p: 1, ii: 10, ipi: 0, pis: 2.1, cofins: 9.65 }], exps: [], preco: 120000 };
+  const mk = () => ({ quotes: { qd: q }, agentes: { NSL: { regra: 2 } }, fretes: [{ op: 'OP8', empresa: 'NSL' }],
+    ops: [{ id: 'OP8', cliente: 'X', status: 'producao', quoteId: 'qd' }],
+    fin: [{ _id: 'f1', op: 'OP8', tipo: 'Despesa', valor: 50000, status: 'Previsto', vencimento: '2026-12-20', desc: 'Fábrica', custo: 'fob' },
+      { _id: 'f2', op: 'OP8', tipo: 'Despesa', valor: 11000, status: 'Previsto', vencimento: '2026-12-22', desc: 'Frete internacional NSL', custo: 'frete' }] });
+  const db = mk(), antes = JSON.stringify(db.fin), ptax = 5 * 1.05;
+  const c = WX.custeioOp(db, 'OP8', { ptax }), e = c.efeitoDolar, de = k => e.componentes.find(x => x.k === k);
+  ok(perto(de('fob').efeito, 10000 * (ptax - 5)), 'FOB sem câmbio: US$ 10.000 × (5,25 − 5,00) = + R$ 2.500,00');
+  ok(e.agente === 'NSL' && perto(e.spread, 0.025) && perto(de('frete').efeito, 2000 * (ptax * 1.025 - 5.5)), 'frete NSL: US$ 2.000 × (PTAX × 1,025 − 5,50 da cotação)');
+  ok(!de('impostos').fixo && de('impostos').efeito > 0, 'impostos sem DUIMP sobem com a base aduaneira');
+  ok(perto(c.projetado, c.linhas.reduce((a, l) => a + l.projetado, 0)) && perto(e.total, c.linhas.reduce((a, l) => a + l.efeitoDolar, 0)), 'o efeito está na coluna Projetado, por classe, e soma o total');
+  ok(JSON.stringify(db.fin) === antes, 'nenhum lançamento do Financeiro mudou');
+  const db2 = mk(); db2.hubCambio = [{ op: 'OP8', status: 'fechado', valorME: 10000, taxa: 5.1 }]; db2.fin[1].status = 'Realizado'; db2.fin[1].liquidadoEm = '2026-12-01';
+  db2.ops[0].duimpDados = null;
+  const e2 = WX.custeioOp(db2, 'OP8', { ptax }).efeitoDolar;
+  ok(e2.componentes.find(x => x.k === 'fob').fixo && e2.componentes.find(x => x.k === 'frete').fixo, 'câmbio fechado congela o FOB; frete pago congela o frete');
+}
+
 console.log('\nBloco 4.6 — Classe de custo é campo; a descrição só sugere:');
 {
   const db = { ops: [{ id: 'OP7', status: 'transito' }], fin: [

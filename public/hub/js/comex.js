@@ -203,6 +203,62 @@
   /** II + IPI + PIS + COFINS a recolher dos itens (o ICMS de importação é estadual e não vem da DUIMP). */
   const impostosFederais = itens => (itens || []).reduce((a, i) => a + ['ii', 'ipi', 'pis', 'cofins'].reduce((s, k) => { const t = (i.tributos || {})[k]; return s + (t ? (t.aRecolher != null ? +t.aRecolher : +t.devido || 0) : 0); }, 0), 0);
 
+  /* ===== 06/12 · 4.2–4.4: efeito do dólar no Projetado =====
+     Os lançamentos do Financeiro NÃO mudam com o dólar: só o Projetado do Custeio. Cada componente em dólar ainda não fixado
+     vale pela PTAX do dia; contra a taxa da cotação, a diferença é o efeito. Quando para de variar:
+       FOB — câmbio fechado (vale o real) ou fábrica toda paga; frete e seguro — pagos; impostos — DUIMP registrada (taxa da DUIMP);
+       despesas de porto em reais nunca variam. Frete internacional leva o spread do agente. */
+  const SPREAD_AGENTE = { nsl: 0.025, suntrans: 0.025, fontime: 0.02, next: 0.02 };
+  const normAg = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+  /** Agente de carga da operação: o escolhido na operação, a cotação de frete ligada a ela ou o nome no lançamento de frete. */
+  function agenteDaOp(db, o) {
+    if (o && o.agente) return o.agente;
+    const mae = o && o.maeId ? (db.ops || []).find(x => x && x.id === o.maeId) : null; if (mae && mae.agente) return mae.agente;
+    const fr = (db.fretes || []).find(f => f && f.op && String(f.op).toUpperCase() === String(o.id).toUpperCase() && f.empresa);
+    if (fr) return fr.empresa;
+    const nomes = Object.keys(SPREAD_AGENTE).concat(Object.keys(db.agentes || {}).map(normAg));
+    for (const l of lancOp(db, o.id)) { if (classeDe(l) !== 'frete') continue; const t = normAg(l.desc); const n = nomes.find(x => x && new RegExp('\b' + x + '\b').test(t)); if (n) return n; }
+    return '';
+  }
+  function spreadAgente(db, nome) {
+    const k = normAg(nome); if (!k) return 0;
+    if (SPREAD_AGENTE[k] != null) return SPREAD_AGENTE[k];
+    const ag = Object.entries(db.agentes || {}).find(([n]) => normAg(n) === k);
+    return ag && +ag[1].regra > 0 ? +ag[1].regra / 100 : 0;
+  }
+  function efeitoDolar(x) {
+    const { db, o, q, cq, ptax, fobUSD, freteUSD, cb, realizado, aPagar, du, encerrada, fobRemessas } = x;
+    const vazioE = { total: 0, porClasse: {}, componentes: [], ptax, motivo: '' };
+    if (!ptax || !cq || encerrada) return Object.assign(vazioE, { motivo: !ptax ? 'sem PTAX do dia' : !cq ? 'sem cotação vinculada' : 'operação encerrada' });
+    const txD = cq.taxa, txF = cq.taxaFrete || cq.taxa, comps = [], porClasse = {};
+    const pago = k => realizado[k] > 0.005 && aPagar[k] <= 0.005;
+    const add = (k, rot, usd, taxaCot, taxa, fixo, motivo, efeito) => { const e = fixo ? 0 : r2(efeito != null ? efeito : usd * (taxa - taxaCot)); comps.push({ k, rot, usd: r2(usd), taxaCotacao: taxaCot, taxa: fixo ? null : taxa, fixo: !!fixo, motivo, efeito: e }); porClasse[k] = (porClasse[k] || 0) + e; };
+    // FOB: só o dólar sem câmbio fechado.
+    const fobAberto = Math.max(0, fobUSD - (cb.usdFechado || 0) - (x.usdRemessas || 0));
+    if (fobRemessas != null) add('fob', 'Mercadoria (FOB)', fobUSD, txD, ptax, true, 'remessas da cláusula cambial já pela PTAX do dia');
+    else if (pago('fob') || fobAberto <= 0.005) add('fob', 'Mercadoria (FOB)', fobUSD, txD, ptax, true, cb.usdFechado ? 'câmbio fechado: vale o real' : 'fábrica paga');
+    else add('fob', 'Mercadoria (FOB)', fobAberto, txD, ptax, false, cb.usdFechado ? `US$ ${r2(fobAberto)} ainda sem câmbio` : 'sem câmbio fechado');
+    // Frete internacional: PTAX do dia + spread do agente.
+    const ag = agenteDaOp(db, o), sp = spreadAgente(db, ag), txFr = ptax * (1 + sp);
+    if (freteUSD > 0) add('frete', 'Frete internacional', freteUSD, txF, txFr, pago('frete'), pago('frete') ? 'frete pago' : (ag ? `${ag}: PTAX + ${(sp * 100).toLocaleString('pt-BR')}%` : 'agente não identificado: PTAX sem spread'));
+    // Impostos de importação e de venda: o mesmo motor da cotação, trocando só a taxa.
+    /* DUIMP registrada: retrato importado, número na operação (ou na mãe) ou operação já desembaraçada. */
+    const mae = o.maeId ? (db.ops || []).find(y => y && y.id === o.maeId) : null, iDes = W.FLUXO ? W.FLUXO.indexOf('logistica') : -1;
+    const duimpReg = !!(du && du.itens && du.itens.length) || !!o.duimp || !!(mae && mae.duimp) || (iDes >= 0 && W.FLUXO.indexOf(o.status) >= iDes);
+    if (q) {
+      let novo = null;
+      try {
+        const fields = Object.assign({}, q.fields, { txDesp: String(ptax), txFrete: String(ptax) });
+        novo = custoCotacao(Object.assign({}, q, { fields, _RCliente: undefined }));
+      } catch (e) { novo = null; }
+      if (novo) {
+        add('impostos', 'Impostos de importação', 0, txD, ptax, duimpReg || pago('impostos'), duimpReg ? 'DUIMP registrada: vale a taxa da DUIMP' : pago('impostos') ? 'impostos pagos' : 'II, IPI, PIS, COFINS e ICMS pela base aduaneira na PTAX do dia', novo.valores.impostos - cq.valores.impostos);
+        add('impVenda', 'Imposto de venda e DIFAL', 0, txD, ptax, pago('impVenda'), pago('impVenda') ? 'pago' : 'a base da NF de saída acompanha o custo em dólar', novo.valores.impVenda - cq.valores.impVenda);
+      }
+    }
+    const total = r2(comps.reduce((a, c) => a + c.efeito, 0));
+    return { total, porClasse, componentes: comps, ptax, agente: ag, spread: sp, motivo: '' };
+  }
   /** Custeio completo: simulado (cotação), previsto (aprovado), realizado (Financeiro) e câmbio. */
   function custeioOp(db, opId, opts) {
     const o = (db.ops || []).find(x => x && x.id === opId); if (!o) return null;
@@ -238,7 +294,6 @@
     /* A fábrica pelas remessas já tem a PTAX do dia: o dólar aberto conta só o resto (frete), para não somar duas vezes. */
     const remsAbertas = typeof W.remessasDaOp === 'function' ? W.remessasDaOp(db, opId, ptax) : (typeof require === 'function' ? require('./cambio-regras.js').remessasDaOp(db, opId, ptax) : []);
     const usdRemessas = remsAbertas.length && remsAbertas.every(m => m.custo != null) ? remsAbertas.filter(m => !m.fechada).reduce((a, m) => a + m.usd, 0) : 0;
-    const impactoAberto = ptax && taxaPrevista ? Math.max(0, usdAberto - usdRemessas) * (ptax - taxaPrevista) : 0;
     const soma = o2 => Object.values(o2).reduce((a, b) => a + b, 0);
     const totPrev = soma(previsto), totReal = soma(realizado), totAPagar = soma(aPagar);
     // DIFAL que o cliente recolhe direto (ex.: OP25, Roma Ceará): fora das parcelas, fora da receita e fora do custo. A margem é sobre o contrato.
@@ -256,16 +311,18 @@
     const rems = cambio ? cambio.remessasDaOp(db, opId, ptax) : [];
     const fobRemessas = rems.length && rems.every(m => m.custo != null) ? r2(rems.reduce((a, m) => a + m.custo, 0)) : null;
     const proj = k => (k === 'fob' && fobRemessas != null && !encerrada ? fobRemessas : proj0(k));
-    const linhas = CLASSES.map(([k, l]) => ({ k, l, simulado: simulado[k], previsto: previsto[k], realizado: realizado[k], aPagar: aPagar[k], projetado: proj(k), semLancamento: !(realizado[k] + aPagar[k]) && previsto[k] > 0, desvio: previsto[k] ? (proj(k) - previsto[k]) / previsto[k] : null,
+    const dol = efeitoDolar({ db, o, q, cq, ptax, fobUSD, freteUSD, cb, realizado, aPagar, du, encerrada, fobRemessas, usdRemessas });
+    const impactoAberto = dol.total;
+    const linhas = CLASSES.map(([k, l]) => ({ k, l, simulado: simulado[k], previsto: previsto[k], realizado: realizado[k], aPagar: aPagar[k], projetado: proj(k) + (dol.porClasse[k] || 0), efeitoDolar: dol.porClasse[k] || 0, semLancamento: !(realizado[k] + aPagar[k]) && previsto[k] > 0, desvio: previsto[k] ? (proj(k) - previsto[k]) / previsto[k] : null,
       origem: k === 'impostos' && impostosDuimp != null ? 'duimp' : '' }));
-    const custoProjetado = linhas.reduce((a, x) => a + x.projetado, 0) + impactoAberto;
+    const custoProjetado = linhas.reduce((a, x) => a + x.projetado, 0);
     const margem = v => receitaTotal ? (receitaTotal - v) / receitaTotal : null;
     return {
       rateioDaMae: rateioDaFilha, op: o, cotacao: q ? q.id : null, temCotacao: !!cq, previstoAprovado: !!cus.previsto, aprovadoPor: cus.aprovadoPor || '', aprovadoEm: cus.aprovadoEm || '',
       linhas, simulado: soma(simulado), previsto: totPrev, realizado: totReal, aPagar: totAPagar, projetado: custoProjetado,
       receita: receitaTotal, receitaRecebida: receita.recebida, margemSimulada: cq && cq.preco ? (cq.preco - soma(simulado)) / cq.preco : null,
       margemPrevista: totPrev > 0 ? margem(totPrev) : null, margemProjetada: margem(custoProjetado), desvio: totPrev ? (custoProjetado - totPrev) / totPrev : null,
-      fobUSD, freteUSD, usdTotal, usdFechado: cb.usdFechado, usdAberto, taxaPrevista, taxaMedia: cb.taxaMedia, variacaoCambial: cb.variacao, impactoAberto, ptax,
+      fobUSD, freteUSD, usdTotal, usdFechado: cb.usdFechado, usdAberto, taxaPrevista, taxaMedia: cb.taxaMedia, variacaoCambial: cb.variacao, impactoAberto, efeitoDolar: dol, ptax,
       remessas: remsAbertas, contratos: cb.contratos, lucroLiquido: receitaTotal ? (receitaTotal - custoProjetado) : null,
       duimp: du ? { numero: du.numero, versao: du.versao, itens: du.itens.length, impostosFederais: impostosDuimp } : null
     };
@@ -737,7 +794,7 @@ Modelo para revisão jurídica antes da assinatura.`;
     return out.sort((a, b) => b.nivel - a.nivel);
   }
 
-  return { temClasse, sugerirClasse, exigeClasse, semClasseNaOp, lancBloqueadoNaMae, diagnosticoMae, repararMae, partesDoPagamento, lancarPagamentoConteiner, cenariosCaixa, CENARIOS_CAIXA, CRITERIOS_MAE, RATEIO_MAE_PADRAO, ratearCentavos, rateioDaMae, partesFabrica, alocarFabrica, definirRateioMae, definirAlocacaoFabrica, custeioConsolidado, coberturaFabrica, travaFabrica, liberarFabrica, classesDoTexto, classesAmbiguas, dividirLancamento, capacidadeDoTipo, medidasFilha, ocupacaoDaMae, numDuimp, retratoDuimp, opsDaDuimp, duimpDaOp, impostosFederais, MODALIDADES, modalidadeDe, CLASSES, CLASSE_ROTULO, classeDe, custoCotacao, cotacaoDaOp, custeioOp, cambioOp, aprovarPrevisto, exposicaoCambio,
+  return { SPREAD_AGENTE, agenteDaOp, spreadAgente, efeitoDolar, temClasse, sugerirClasse, exigeClasse, semClasseNaOp, lancBloqueadoNaMae, diagnosticoMae, repararMae, partesDoPagamento, lancarPagamentoConteiner, cenariosCaixa, CENARIOS_CAIXA, CRITERIOS_MAE, RATEIO_MAE_PADRAO, ratearCentavos, rateioDaMae, partesFabrica, alocarFabrica, definirRateioMae, definirAlocacaoFabrica, custeioConsolidado, coberturaFabrica, travaFabrica, liberarFabrica, classesDoTexto, classesAmbiguas, dividirLancamento, capacidadeDoTipo, medidasFilha, ocupacaoDaMae, numDuimp, retratoDuimp, opsDaDuimp, duimpDaOp, impostosFederais, MODALIDADES, modalidadeDe, CLASSES, CLASSE_ROTULO, classeDe, custoCotacao, cotacaoDaOp, custeioOp, cambioOp, aprovarPrevisto, exposicaoCambio,
     FREE_TIME_PADRAO, freeTimeDe, relogioConteiner, conteineres, contaCorrente, creditoClientes,
     REGRAS_TRIBUTARIAS, regrasTributarias, tributosNaData, avisosTributarios, simularTransicao,
     COMPLIANCE_TIPOS, complianceVencendo, contratoDaOp, modeloContrato, marcos, excecoes };

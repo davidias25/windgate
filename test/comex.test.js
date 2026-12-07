@@ -42,9 +42,9 @@ const perto = (a, b, t) => Math.abs(a - b) < (t || 0.01);
   const c = W.custeioOp(db, 'OP50', { ptax: 5.4 });
   ok(c.temCotacao && perto(c.simulado, 7735 + iv) && perto(c.previsto, 7735 + iv), 'sem previsto aprovado, o previsto parte do simulado da cotação');
   ok(perto(c.realizado, 6200) && perto(c.aPagar, 2000), 'realizado R$ 6.200 (fábrica + frete) e a pagar R$ 2.000 (impostos + porto)');
-  ok(perto(c.usdFechado, 1000) && perto(c.usdAberto, 200) && perto(c.variacaoCambial, 200) && perto(c.impactoAberto, 80), 'câmbio: US$ 1.000 fechados a 5,20 (+R$ 200) e US$ 200 abertos pela PTAX 5,40 (+R$ 80)');
-  ok(perto(c.projetado, 8280 + iv) && perto(c.receita, 10000) && perto(c.margemProjetada, (10000 - 8280 - iv) / 10000) && dfc > 0, 'custo projetado R$ 8.280 + imposto de venda, contra a receita do contrato (o DIFAL que o cliente recolhe fica fora dos dois lados — 06/12)');
-  ok(perto(c.desvio, (8280 - 7735) / (7735 + iv), 1e-6), 'desvio do custo contra o previsto');
+  ok(perto(c.usdFechado, 1000) && perto(c.usdAberto, 200) && perto(c.variacaoCambial, 200) && perto(c.impactoAberto, 130.8) && c.efeitoDolar.componentes.find(x => x.k === 'fob').fixo && c.efeitoDolar.componentes.find(x => x.k === 'frete').fixo, 'câmbio: US$ 1.000 fechados a 5,20 (+R$ 200); 06/12: FOB fechado e frete pago não variam, só os impostos (sem DUIMP) andam com a PTAX 5,40: 1.635 × 8% = +R$ 130,80');
+  ok(perto(c.projetado, 8330.8 + iv) && perto(c.receita, 10000) && perto(c.margemProjetada, (10000 - 8330.8 - iv) / 10000) && dfc > 0, 'custo projetado R$ 8.200 lançado + R$ 130,80 de dólar nos impostos + imposto de venda, contra a receita do contrato (o DIFAL que o cliente recolhe fica fora dos dois lados — 06/12)');
+  ok(perto(c.desvio, (8330.8 - 7735) / (7735 + iv), 1e-6), 'desvio do custo contra o previsto');
 
   console.log('\nPrevisto e Custeio por classe:');
   {
@@ -87,7 +87,7 @@ const perto = (a, b, t) => Math.abs(a - b) < (t || 0.01);
   W.aprovarPrevisto(db, 'OP50', { fob: 5000, frete: 1000, impostos: 1700, porto: 100, nacional: 500 }, { taxaPrevista: 5 }, 'Samir', '2026-10-01T10:00:00Z');
   const c2 = W.custeioOp(db, 'OP50', { ptax: 5.4 });
   ok(c2.previstoAprovado && perto(c2.previsto, 8300) && c2.aprovadoPor === 'Samir', 'previsto aprovado pelo Samir vira a régua (R$ 8.300)');
-  ok(perto(c2.projetado, 8780) && c2.linhas.find(l => l.k === 'nacional').semLancamento, 'frete nacional ainda sem lançamento continua no projetado pelo previsto (R$ 500): a margem não fica maquiada');
+  ok(perto(c2.projetado, 8830.8) && c2.linhas.find(l => l.k === 'nacional').semLancamento, 'frete nacional ainda sem lançamento continua no projetado pelo previsto (R$ 500): a margem não fica maquiada');
 
   console.log('\nCâmbio e exposição:');
   const ex = W.exposicaoCambio(db, 5.4, '2026-10-26');

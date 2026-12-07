@@ -8,6 +8,15 @@
   const n2 = v => (+v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const n4 = v => v ? (+v).toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }) : '—';
   const usd = v => 'US$ ' + Math.round(+v || 0).toLocaleString('pt-BR');
+  /* 06/12 · 4.4: efeito do dólar por componente, contra a taxa da cotação. Os lançamentos não mudam; só o Projetado. */
+  const efeitoDolarHtml = c => {
+    const e = c.efeitoDolar; if (!e) return '';
+    if (!e.componentes.length) return `<p class="note">Efeito do dólar: ${esc(e.motivo || '—')}.</p>`;
+    const sinal = v => (v > 0 ? '+' : '') + W.fmtBRL(v);
+    return `<h3 class="h3" style="margin-top:10px">Efeito do dólar no Projetado <small class="note">PTAX ${n4(e.ptax)} × taxa da cotação</small></h3><div class="tw"><table class="mini"><thead><tr><th>Componente</th><th class="num">US$</th><th class="num">Taxa da cotação</th><th class="num">Taxa de hoje</th><th class="num">Efeito</th><th>Situação</th></tr></thead><tbody>
+      ${e.componentes.map(x => `<tr><td>${esc(x.rot)}</td><td class="num">${x.usd ? usd(x.usd) : '—'}</td><td class="num">${n4(x.taxaCotacao)}</td><td class="num">${x.fixo || !x.taxa ? '—' : n4(x.taxa)}</td><td class="num" style="color:${x.efeito > 0 ? COR.vencido : x.efeito < 0 ? COR.ok : 'inherit'}">${x.fixo ? 'fixado' : sinal(x.efeito)}</td><td class="note">${esc(x.motivo)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><td colspan="4"><b>Total</b></td><td class="num"><b>${sinal(e.total)}</b></td><td class="note">já somado na coluna Projetado</td></tr></tfoot></table></div>`;
+  };
   const pct = v => v == null || !isFinite(v) ? '—' : (v * 100).toFixed(1).replace('.', ',') + '%';
   const eu = () => H.nomeUsuario(H.userKey);
   const garantir = k => { if (!Array.isArray(H.db[k])) H.db[k] = []; return H.db[k]; };
@@ -76,10 +85,11 @@
       <div class="g2"><div class="box"><div class="box-h"><h2>Custo por classe</h2><span class="note">R$</span></div><div class="tw"><table><thead><tr><th>Classe</th><th class="num">Simulado</th><th class="num">Previsto</th><th class="num">Pago</th><th class="num">A pagar</th><th class="num">Projetado</th><th class="num">Desvio</th></tr></thead><tbody>
         ${c.linhas.filter(l => l.simulado || l.previsto || l.realizado || l.aPagar).map(l => `<tr><td>${esc(l.l)}</td><td class="num">${n2(l.simulado)}</td><td class="num">${n2(l.previsto)}</td><td class="num">${n2(l.realizado)}${l.origem === 'duimp' ? '<br><small class="note">federais da DUIMP</small>' : ''}</td><td class="num">${n2(l.aPagar)}</td><td class="num"><b>${n2(l.projetado)}</b>${l.semLancamento ? '<br><small class="note">ainda pelo previsto</small>' : ''}</td><td class="num" style="color:${l.desvio > 0.05 ? COR.vencido : 'inherit'}">${pct(l.desvio)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Sem custos lançados nem cotação vinculada.</td></tr>'}
         <tr><td><b>Total</b></td><td class="num"><b>${n2(c.simulado)}</b></td><td class="num"><b>${n2(c.previsto)}</b></td><td class="num"><b>${n2(c.realizado)}</b></td><td class="num"><b>${n2(c.aPagar)}</b></td><td class="num"><b>${n2(c.projetado - c.impactoAberto)}</b></td><td></td></tr></tbody></table></div></div>
-      <div class="box"><div class="box-h"><h2>Câmbio da operação</h2><button class="btn sm" id="defusd">Dólar previsto</button></div><div class="box-b">
+      <div class="box"><div class="box-h"><h2>Câmbio da operação</h2><span class="btns"><select class="inp" id="agcarga" title="Agente de carga: o frete em dólar leva o spread dele (NSL e Suntrans +2,5%; Fontime e Next +2%)"><option value="">Agente de carga: ${esc(c.efeitoDolar && c.efeitoDolar.agente ? c.efeitoDolar.agente + ' (identificado)' : 'não definido')}</option>${Object.entries(H.db.agentes || {}).filter(([, a]) => !a || !a.tipo || /agente/i.test(a.tipo)).map(([n]) => `<option value="${esc(n)}" ${o.agente === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><button class="btn sm" id="defusd">Dólar previsto</button></span></div><div class="box-b">
         <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))">${kpi('Dólar da operação', usd(c.usdTotal), 'FOB ' + usd(c.fobUSD) + ' + frete ' + usd(c.freteUSD))}${kpi('Taxa prevista', n4(c.taxaPrevista), 'usada no previsto')}
         ${kpi('Câmbio fechado', usd(c.usdFechado), c.taxaMedia ? 'taxa média ' + n4(c.taxaMedia) + ' · variação ' + W.fmtBRL(c.variacaoCambial) : 'nenhum contrato', c.variacaoCambial > 0 ? 'neg' : '')}${kpi('Sem câmbio', usd(c.usdAberto), p ? 'pela PTAX ' + n4(p) + ': ' + (c.impactoAberto >= 0 ? '+' : '') + W.fmtBRL(c.impactoAberto) : 'PTAX indisponível', c.impactoAberto > 0 ? 'neg' : '')}</div>
         <p class="note">Cada R$ 0,10 no dólar muda o custo desta operação em ${W.fmtBRL(c.usdAberto * 0.1)} enquanto o câmbio não for fechado.</p>
+        ${efeitoDolarHtml(c)}
         <div class="btns"><button class="btn sm" data-irp="cambio|">Contratos de câmbio</button><button class="btn sm" data-irp="contacorrente|${esc(o.id)}">Conta-corrente do cliente</button></div></div></div></div>
       ${(sc => sc.length ? `<div class="banner"><b>${sc.length} lançamento(s) sem classe de custo.</b> Até alguém escolher, cada um conta pela sugestão da descrição (marcada abaixo como "sugestão"). Escolha a classe na tabela.</div>` : '')(W.semClasseNaOp(H.db, o.id))}
       ${(ambs => ambs.length ? `<div class="banner"><b>${ambs.length} lançamento(s) com mais de uma classe na descrição.</b> Escolha a classe ou divida o lançamento abaixo: enquanto isso, o valor inteiro conta numa classe só e a margem por classe pode estar errada.</div>` : '')((H.db.fin || []).filter(l => l && l.op === o.id && l.tipo !== 'Receita' && !W.transferencia(l) && W.classesAmbiguas(l).length))}
@@ -88,6 +98,7 @@
           <td><select class="inp" data-cl="${esc(l._id)}">${W.temClasse(l) ? '' : '<option value="" selected>— sem classe —</option>'}${W.CLASSES.map(([k, t]) => `<option value="${k}" ${W.temClasse(l) && l.custo === k ? 'selected' : ''}>${esc(t)}${!W.temClasse(l) && W.classeDe(l) === k ? ' (sugestão)' : ''}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nenhum custo lançado.</td></tr>'}</tbody></table></div></div>`;
     el.querySelector('[data-volta]').onclick = e => { e.preventDefault(); H.ir('custeio'); };
     el.querySelectorAll('[data-irp]').forEach(b => b.onclick = () => { const [t, x] = b.dataset.irp.split('|'); H.ir(t, x || null); });
+    const agc = el.querySelector('#agcarga'); if (agc) agc.onchange = () => { const op = (H.db.ops || []).find(x => x && x.id === o.id); if (!op) return; if (agc.value) op.agente = agc.value; else delete op.agente; H.salvar(); H.render(); };
     el.querySelectorAll('[data-cl]').forEach(s => s.onchange = () => { const l = (H.db.fin || []).find(x => x && x._id === s.dataset.cl); if (!l || !s.value) return; l.custo = s.value; H.salvar(); H.render(); });
     el.querySelectorAll('[data-div]').forEach(b => b.onclick = () => {
       const l = (H.db.fin || []).find(x => x && x._id === b.dataset.div); if (!l) return;
