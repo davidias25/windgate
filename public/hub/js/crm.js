@@ -28,11 +28,11 @@
       <div class="head"><div><h1>CRM & Funil</h1><p class="sub">Do primeiro contato ao contrato. Negócio parado além do prazo da fase ganha destaque e aparece na Torre de quem cuida dele.</p></div>
         <div class="btns"><button class="btn" data-ir="pedidos">Entrada de pedidos</button><button class="btn pri" data-novo>+ Negócio</button></div></div>
       <div class="kpis">
-        <div class="kpi"><span class="lbl">Em aberto</span><span class="v">${ind.abertos}</span><span class="d">${valores() ? W.fmtBRLk(ind.pipeline) + ' em negociação' : 'negócios no funil'}</span></div>
-        ${valores() ? `<div class="kpi"><span class="lbl">Previsão ponderada</span><span class="v">${W.fmtBRLk(ind.previsao)}</span><span class="d">valor × chance de cada fase</span></div>` : ''}
+        <div class="kpi"><span class="lbl">Em aberto</span><span class="v">${ind.abertos}</span><span class="d">${valores() ? W.fmtBRL(ind.pipeline) + ' em negociação' : 'negócios no funil'}</span></div>
+        ${valores() ? `<div class="kpi"><span class="lbl">Previsão ponderada</span><span class="v">${W.fmtBRL(ind.previsao)}</span><span class="d">valor × chance de cada fase</span></div>` : ''}
         <div class="kpi"><span class="lbl">Conversão 90 dias</span><span class="v">${pct(ind.conversao)}</span><span class="d">${ind.ganhos} ganho(s) de ${ind.fechados} fechado(s)</span></div>
         <div class="kpi"><span class="lbl">Parados</span><span class="v">${ind.parados.length}</span><span class="d ${ind.parados.length ? 'bad' : 'good'}">${ind.parados.length ? 'fora do prazo da fase' : 'todos em dia'}</span></div>
-        ${valores() ? `<div class="kpi"><span class="lbl">Ticket médio</span><span class="v">${ind.ticket == null ? '—' : W.fmtBRLk(ind.ticket)}</span><span class="d">negócios ganhos</span></div>` : ''}
+        ${valores() ? `<div class="kpi"><span class="lbl">Ticket médio</span><span class="v">${ind.ticket == null ? '—' : W.fmtBRL(ind.ticket)}</span><span class="d">negócios ganhos</span></div>` : ''}
         <div class="kpi"><span class="lbl">Ciclo de venda</span><span class="v">${ind.ciclo == null ? '—' : ind.ciclo + ' d'}</span><span class="d">do lead ao contrato</span></div>
       </div>
       <div class="box"><div class="filters">
@@ -60,7 +60,7 @@
     const px = n.proxData || n.prazo;
     return `<article class="ncard ${sla.sit}" draggable="true" data-n="${esc(n._id)}" tabindex="0" aria-label="${esc(W.nomeCliente(c) || n.clienteNome || n.titulo)}">
       <div class="nc-top"><b>${esc(W.nomeCliente(c) || n.clienteNome || 'Cliente sem cadastro')}</b><span class="score ${sc.nivel}" title="${esc(sc.motivos.join(', '))}">${sc.s}</span></div>
-      <div class="nc-t">${esc(n.titulo || '—')}${valores() && +n.valor ? ` · ${W.fmtBRLk(n.valor)}` : ''}</div>
+      <div class="nc-t">${esc(n.titulo || '—')}${valores() && +n.valor ? ` · ${W.fmtBRL(n.valor)}` : ''}</div>
       ${n.prox ? `<div class="nc-p ${px && px < hoje ? 'late' : ''}">${esc(n.prox)}${px ? ' · ' + W.dataBR(px).slice(0, 5) : ''}</div>` : ''}
       <div class="nc-f"><span>${esc(n.resp || '—')}</span><span>${n.origem ? esc(n.origem) + ' · ' : ''}${sla.sit === 'atrasado' ? `<b class="neg">${esc(sla.motivo)}</b>` : W.diasParado(n, hoje) + ' d'}</span></div></article>`;
   }
@@ -70,7 +70,7 @@
     const fechados = k => lista.filter(n => W.faseDe(n) === k && W.soData(n.fechadoEm || n.atualizadoEm) >= de30);
     box.innerHTML = `<div class="kanban">${fases.map(f => { const ns = lista.filter(n => W.faseDe(n) === f.k).sort((a, b) => (W.slaNegocio(b, hoje).sit === 'atrasado') - (W.slaNegocio(a, hoje).sit === 'atrasado') || String(a.proxData || a.prazo || '9').localeCompare(String(b.proxData || b.prazo || '9')));
         const tot = ns.reduce((a, n) => a + (+n.valor || 0), 0);
-        return `<section class="col" data-fase="${f.k}"><header><span class="dot" style="background:${f.c}"></span><b>${esc(f.l)}</b><span class="note">${ns.length}${valores() && tot ? ' · ' + W.fmtBRLk(tot) : ''}</span></header>
+        return `<section class="col" data-fase="${f.k}"><header><span class="dot" style="background:${f.c}"></span><b>${esc(f.l)}</b><span class="note">${ns.length}${valores() && tot ? ' · ' + W.fmtBRL(tot) : ''}</span></header>
           <p class="col-faz">${esc(f.faz)} · prazo ${f.sla} d</p><div class="col-cards">${ns.map(n => cartao(n, hoje)).join('') || '<p class="empty">Arraste um negócio para cá.</p>'}</div></section>`; }).join('')}
       <section class="col fim" data-fase="ganho"><header><span class="dot" style="background:${W.faseMeta('ganho').c}"></span><b>Ganho</b><span class="note">${fechados('ganho').length} em 30 d</span></header><p class="col-faz">Solte aqui para virar operação</p><div class="col-cards">${fechados('ganho').slice(0, 6).map(n => cartao(n, hoje)).join('')}</div></section>
       <section class="col fim" data-fase="perdido"><header><span class="dot" style="background:${W.faseMeta('perdido').c}"></span><b>Perdido</b><span class="note">${fechados('perdido').length} em 30 d</span></header><p class="col-faz">Pede o motivo da perda</p><div class="col-cards">${fechados('perdido').slice(0, 6).map(n => cartao(n, hoje)).join('')}</div></section></div>`;

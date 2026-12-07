@@ -4,7 +4,7 @@
 (function () {
   const H = window.HUB, W = H.W, esc = H.esc;
   const S = { aba: 'carteira', filtro: 'andamento', abertas: {} };
-  const brl = v => W.fmtBRL(+v || 0), k = v => (v == null ? '—' : W.fmtBRLk ? W.fmtBRLk(v) : brl(v));
+  const brl = v => W.fmtBRL(+v || 0), k = v => (v == null ? '—' : brl(v));
   const pct = (v, c) => (v == null ? '—' : (v * 100).toFixed(c == null ? 1 : c).replace('.', ',') + '%');
   const COR = { vermelho: 'var(--crit)', ambar: 'var(--warn)', verde: 'var(--ok)', neutro: 'var(--ink)' };
   const ABAS = [['carteira', 'Carteira'], ['caixa', 'Caixa do mês'], ['indicadores', 'Indicadores']];

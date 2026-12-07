@@ -27,9 +27,9 @@
           <div class="seg">${[['todas', 'SF + JeT'], ['WindGate', 'SF'], ['JeT', 'JeT']].map(([k, l]) => `<button data-emp="${k}" class="${empresa === k ? 'on' : ''}">${l}</button>`).join('')}</div>
           ${editar() ? '<button class="btn" id="fcfg">Configurar</button><button class="btn blue" id="fext">+ Extrato</button><button class="btn pri" id="fnota">+ Nota fiscal</button>' : ''}</div></div>
       <div class="kpis">
-        <div class="kpi"><span class="lbl">Notas de entrada</span><span class="v">${v('entrada').qtd}</span><span class="d">${W.fmtBRLk(v('entrada').valor)}</span></div>
-        <div class="kpi"><span class="lbl">Notas de saída</span><span class="v">${v('saida').qtd}</span><span class="d">${W.fmtBRLk(v('saida').valor)}</span></div>
-        <div class="kpi"><span class="lbl">Serviços (NFS-e)</span><span class="v">${v('servico').qtd}</span><span class="d">${W.fmtBRLk(v('servico').valor)}</span></div>
+        <div class="kpi"><span class="lbl">Notas de entrada</span><span class="v">${v('entrada').qtd}</span><span class="d">${W.fmtBRL(v('entrada').valor)}</span></div>
+        <div class="kpi"><span class="lbl">Notas de saída</span><span class="v">${v('saida').qtd}</span><span class="d">${W.fmtBRL(v('saida').valor)}</span></div>
+        <div class="kpi"><span class="lbl">Serviços (NFS-e)</span><span class="v">${v('servico').qtd}</span><span class="d">${W.fmtBRL(v('servico').valor)}</span></div>
         <div class="kpi"><span class="lbl">Aguardando conferência</span><span class="v">${f.pend.length}</span><span class="d ${f.pend.length ? 'bad' : 'good'}">${f.pend.length ? 'antes de enviar ao contador' : 'tudo conferido'}</span></div>
         <div class="kpi"><span class="lbl">Extratos</span><span class="v">${f.extratos.length}</span><span class="d ${f.faltaExtrato.length ? 'bad' : 'good'}">${f.faltaExtrato.length ? f.faltaExtrato.length + ' mês(es) faltando' : f.contas.length ? 'todos os meses' : 'cadastre as contas'}</span></div>
         <div class="kpi"><span class="lbl">Trimestre</span><span class="v" style="font-size:16px">${contador && contador.apuradoEm ? 'Apurado' : f.entrega ? 'Com o contador' : f.pronto ? 'Pronto' : 'Em aberto'}</span><span class="d">${contador && contador.apuradoEm ? 'por ' + esc(contador.por || '') + ' em ' + W.dataBR(contador.apuradoEm) : f.entrega ? 'enviado em ' + W.dataBR(f.entrega.em) : 'apuração trimestral · Lucro Real'}</span></div></div>

@@ -181,7 +181,7 @@
   /** Composição do caixa em texto curto: "extrato 30/11 R$ 272,6 mil · − R$ 145,8 mil lançados depois (19)". */
   function composicaoCaixa(cx, fmt) {
     if (!cx || !cx.temExtrato) return '';
-    const f = fmt || W.fmtBRLk, datas = [...new Set(cx.contas.map(c => W.dataBR(c.data).slice(0, 5)))].join(', ');
+    const f = fmt || W.fmtBRL, datas = [...new Set(cx.contas.map(c => W.dataBR(c.data).slice(0, 5)))].join(', ');
     return `extrato de ${datas} ${f(cx.totalExtratos)}` + (cx.nMovimentos ? ` ${cx.movimentos < 0 ? '−' : '+'} ${f(Math.abs(cx.movimentos))} em ${cx.nMovimentos} movimento(s) lançado(s) depois` : ' · nenhum movimento lançado depois');
   }
   function caixaHoje(db, empresa, hoje) {

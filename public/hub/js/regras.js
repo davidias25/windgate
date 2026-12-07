@@ -1324,7 +1324,9 @@
   function notaFornecedor(f) { const c = (f && f.checks) || {}; return CHECK_FORNECEDOR.reduce((a, [k, , p]) => a + (c[k] ? p : 0), 0); }
 
   /* ---------- Formatação ---------- */
-  const fmtBRL = v => (+v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  /* 06/12: soma de centavos em ponto flutuante (0,1 + 0,2) arredonda no fim, antes de mostrar. */
+  const r2 = v => Math.round((+v + Number.EPSILON) * 100) / 100;
+  const fmtBRL = v => r2(+v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fmtBRLk = v => { const n = +v || 0; return Math.abs(n) >= 1e6 ? 'R$ ' + (n / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' mi' : Math.abs(n) >= 1e4 ? 'R$ ' + (n / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) + ' mil' : fmtBRL(n); };
   const dataBR = iso => ehISO(iso) ? soData(iso).split('-').reverse().join('/') : '—';
 
@@ -1340,6 +1342,6 @@
     vencimentoDaFixa, PERFIS, PERFIL_PADRAO, perfilDe, pode, PAINEIS, paineisPermitidos, torreDe, desempenho, fechadasNoMes, dataContratoDaOp, etaInvalida, recadosPara,
     STATUS_OP, FLUXO, FINALIZADAS, PRAZO_STATUS, stMeta, ativa, prazoAlvo, prazoInfo, prazoDaOp, prazoAlvoOp, mudancasDePrazo, checklistPct, diasEntre, hojeISO, soData, ehISO,
     ehReceita, realizado, transferencia, vencDe, mesDe, painelMes, contasAbertas, dre, resultadoPorOp, fluxoSemanal,
-    novaSerie, realizar, mesSoma, vencDoMes, alertas, fmtBRL, fmtBRLk, dataBR
+    novaSerie, realizar, mesSoma, vencDoMes, alertas, fmtBRL, fmtBRLk, dataBR, r2
   };
 });

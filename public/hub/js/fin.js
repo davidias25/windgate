@@ -37,12 +37,12 @@
     el.innerHTML = `
       <div class="head"><div><span class="lbl">Restrito · ${esc(H.nomeUsuario(H.userKey))}</span><h1>Painel financeiro · ${mesExt(F.mes)}</h1><p class="sub">Contas do mês por vencimento; transferências entre SF e JeT ficam fora.</p></div>${filtrosTopo()}</div>
       <div class="kpis">
-        <button class="kpi" data-ir="contas"><span class="lbl">A receber no mês</span><span class="v">${W.fmtBRLk(p.receber)}</span><span class="d">${p.qtdReceber} conta(s)</span></button>
-        <div class="kpi"><span class="lbl">Já recebido</span><span class="v pos">${W.fmtBRLk(p.recebido)}</span><span class="d">${p.receber + p.recebido ? Math.round(p.recebido / (p.receber + p.recebido) * 100) : 0}% do mês</span></div>
-        <button class="kpi" data-ir="contas"><span class="lbl">A pagar no mês</span><span class="v">${W.fmtBRLk(p.pagar)}</span><span class="d">${p.qtdPagar} conta(s)</span></button>
-        <div class="kpi"><span class="lbl">Já pago</span><span class="v">${W.fmtBRLk(p.pago)}</span><span class="d">${p.pagar + p.pago ? Math.round(p.pago / (p.pagar + p.pago) * 100) : 0}% do mês</span></div>
-        <div class="kpi"><span class="lbl">Resultado de caixa do mês</span><span class="v ${p.resultadoPrevisto < 0 ? 'neg' : 'pos'}">${W.fmtBRLk(p.resultadoPrevisto)}</span><span class="d">realizado até agora ${W.fmtBRLk(p.resultadoRealizado)}</span></div>
-        <button class="kpi" data-ir="contas"><span class="lbl">Vencido sem baixa</span><span class="v ${p.vencidoReceber + p.vencidoPagar ? 'neg' : ''}">${W.fmtBRLk(p.vencidoReceber + p.vencidoPagar)}</span><span class="d ${p.vencidoReceber ? 'bad' : ''}">receber ${W.fmtBRLk(p.vencidoReceber)} · pagar ${W.fmtBRLk(p.vencidoPagar)}</span></button>
+        <button class="kpi" data-ir="contas"><span class="lbl">A receber no mês</span><span class="v">${W.fmtBRL(p.receber)}</span><span class="d">${p.qtdReceber} conta(s)</span></button>
+        <div class="kpi"><span class="lbl">Já recebido</span><span class="v pos">${W.fmtBRL(p.recebido)}</span><span class="d">${p.receber + p.recebido ? Math.round(p.recebido / (p.receber + p.recebido) * 100) : 0}% do mês</span></div>
+        <button class="kpi" data-ir="contas"><span class="lbl">A pagar no mês</span><span class="v">${W.fmtBRL(p.pagar)}</span><span class="d">${p.qtdPagar} conta(s)</span></button>
+        <div class="kpi"><span class="lbl">Já pago</span><span class="v">${W.fmtBRL(p.pago)}</span><span class="d">${p.pagar + p.pago ? Math.round(p.pago / (p.pagar + p.pago) * 100) : 0}% do mês</span></div>
+        <div class="kpi"><span class="lbl">Resultado de caixa do mês</span><span class="v ${p.resultadoPrevisto < 0 ? 'neg' : 'pos'}">${W.fmtBRL(p.resultadoPrevisto)}</span><span class="d">realizado até agora ${W.fmtBRL(p.resultadoRealizado)}</span></div>
+        <button class="kpi" data-ir="contas"><span class="lbl">Vencido sem baixa</span><span class="v ${p.vencidoReceber + p.vencidoPagar ? 'neg' : ''}">${W.fmtBRL(p.vencidoReceber + p.vencidoPagar)}</span><span class="d ${p.vencidoReceber ? 'bad' : ''}">receber ${W.fmtBRL(p.vencidoReceber)} · pagar ${W.fmtBRL(p.vencidoPagar)}</span></button>
       </div>
       <div class="g2">
         <div class="box"><div class="box-h"><h2>DRE gerencial · ${mesExt(F.mes)}</h2><span class="note">competência = vencimento · ${Math.round(d.realizadoPct * 100)}% da receita já realizada</span></div>
@@ -61,7 +61,7 @@
           ${fluxo.map(s => { saldo += s.entra - s.sai; return `<div style="display:grid;grid-template-columns:70px minmax(0,1fr) 92px;gap:8px;align-items:center;padding:4px 0;font-size:12.5px">
             <span class="mono ${s.vencido ? 'neg' : 'note'}">${s.vencido ? 'Vencidos' : W.dataBR(s.de).slice(0, 5)}</span>
             <span><span style="display:block;height:7px;border-radius:3px;background:var(--ok);width:${s.entra / maxF * 100}%;margin-bottom:2px"></span><span style="display:block;height:7px;border-radius:3px;background:var(--crit);opacity:.8;width:${s.sai / maxF * 100}%"></span></span>
-            <span class="num ${saldo < 0 ? 'neg' : ''}" title="saldo acumulado">${W.fmtBRLk(saldo)}</span></div>`; }).join('')}
+            <span class="num ${saldo < 0 ? 'neg' : ''}" title="saldo acumulado">${W.fmtBRL(saldo)}</span></div>`; }).join('')}
           <p class="note" style="margin-top:8px">Verde: entradas · vermelho: saídas · à direita, o acumulado das contas em aberto.</p></div></div>
       </div>`;
     ligarTopo(el);
@@ -86,10 +86,10 @@
       <div class="head"><div><h1>Contas a ${abaContas}</h1><p class="sub">Em aberto até o fim de ${mesExt(F.mes)}, incluindo as vencidas.</p></div>${filtrosTopo()}</div>
       <div class="tabs" role="tablist"><button role="tab" aria-selected="${abaContas === 'pagar'}" data-c="pagar">A pagar</button><button role="tab" aria-selected="${abaContas === 'receber'}" data-c="receber">A receber</button></div>
       <div class="kpis" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-        <div class="kpi"><span class="lbl">Vencidas</span><span class="v ${venc.length ? 'neg' : ''}">${W.fmtBRLk(soma(venc))}</span><span class="d">${venc.length} conta(s)</span></div>
-        <div class="kpi"><span class="lbl">Vencem hoje</span><span class="v">${W.fmtBRLk(soma(hojeL))}</span><span class="d">${hojeL.length} conta(s)</span></div>
-        <div class="kpi"><span class="lbl">Próximos 7 dias</span><span class="v">${W.fmtBRLk(soma(prox7))}</span><span class="d">${prox7.length} conta(s)</span></div>
-        <div class="kpi"><span class="lbl">${abaContas === 'pagar' ? 'Aguardando autorização' : 'Total em aberto'}</span><span class="v">${abaContas === 'pagar' ? aguardando.length : W.fmtBRLk(soma(lista))}</span><span class="d">${abaContas === 'pagar' ? 'Davi prepara · Samir autoriza' : lista.length + ' conta(s)'}</span></div>
+        <div class="kpi"><span class="lbl">Vencidas</span><span class="v ${venc.length ? 'neg' : ''}">${W.fmtBRL(soma(venc))}</span><span class="d">${venc.length} conta(s)</span></div>
+        <div class="kpi"><span class="lbl">Vencem hoje</span><span class="v">${W.fmtBRL(soma(hojeL))}</span><span class="d">${hojeL.length} conta(s)</span></div>
+        <div class="kpi"><span class="lbl">Próximos 7 dias</span><span class="v">${W.fmtBRL(soma(prox7))}</span><span class="d">${prox7.length} conta(s)</span></div>
+        <div class="kpi"><span class="lbl">${abaContas === 'pagar' ? 'Aguardando autorização' : 'Total em aberto'}</span><span class="v">${abaContas === 'pagar' ? aguardando.length : W.fmtBRL(soma(lista))}</span><span class="d">${abaContas === 'pagar' ? 'Davi prepara · Samir autoriza' : lista.length + ' conta(s)'}</span></div>
       </div>
       <div id="bevt"></div><div id="bcamb"></div>
       <div class="box">${tabelaLanc(lista, { contas: true })}</div>`;

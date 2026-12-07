@@ -61,7 +61,7 @@
         <div class="kpi"><span class="lbl">Rascunho</span><span class="v">${cont('rascunho')}</span><span class="d">${todas.filter(n => n.status === 'rascunho' && (n.pendencias || []).length).length} com pendência</span></div>
         <div class="kpi"><span class="lbl">Conferidas</span><span class="v">${cont('conferida')}</span><span class="d">prontas para transmitir</span></div>
         <div class="kpi"><span class="lbl">Na SEFAZ</span><span class="v">${cont('enviada')}</span><span class="d">aguardando retorno</span></div>
-        <div class="kpi"><span class="lbl">Autorizadas no mês</span><span class="v">${autMes.length}</span><span class="d">${W.fmtBRLk(autMes.reduce((a, n) => a + ((n.totais || {}).total || 0), 0))}</span></div>
+        <div class="kpi"><span class="lbl">Autorizadas no mês</span><span class="v">${autMes.length}</span><span class="d">${W.fmtBRL(autMes.reduce((a, n) => a + ((n.totais || {}).total || 0), 0))}</span></div>
         <div class="kpi"><span class="lbl">Rejeitadas</span><span class="v">${cont('rejeitada')}</span><span class="d ${cont('rejeitada') ? 'bad' : 'good'}">${cont('rejeitada') ? 'corrigir e reenviar' : 'nenhuma'}</span></div>
         <div class="kpi"><span class="lbl">Cenários</span><span class="v">${(ctx.cenarios || []).length - aValidar}/${(ctx.cenarios || []).length}</span><span class="d ${aValidar ? 'bad' : 'good'}">${aValidar ? 'conferidos pelo contador' : 'todos conferidos'}</span></div></div>
       <div class="box"><div class="box-h"><h2>Notas</h2><span class="note">${lista.length} de ${todas.length}</span></div>

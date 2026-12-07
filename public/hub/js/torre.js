@@ -6,7 +6,7 @@
 (function () {
   const H = window.HUB, W = H.W, esc = H.esc;
   const S = { aba: null };
-  const k$ = v => (v == null ? '—' : W.fmtBRLk(v)), brl = v => W.fmtBRL(+v || 0);
+  const k$ = v => (v == null ? '—' : W.fmtBRL(+v || 0)), brl = v => W.fmtBRL(+v || 0);
   const CORES = { vermelho: ['var(--crit-soft)', 'var(--crit)'], ambar: ['var(--warn-soft)', 'var(--warn)'], azul: ['var(--info-soft)', 'var(--info)'], verde: ['var(--ok-soft)', 'var(--ok)'] };
   const somaDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
   const vazio = t => `<p class="empty">${t}</p>`;

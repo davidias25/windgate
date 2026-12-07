@@ -251,7 +251,7 @@
       <div class="kpis">
         <div class="kpi"><span class="lbl">Operações ativas</span><span class="v">${M.opsAtivas.length}</span><span class="d">em andamento</span></div>
         <div class="kpi"><span class="lbl">Cotações no mês</span><span class="v">${M.qs}</span><span class="d">${M.aprov} aprovada(s)</span></div>
-        <div class="kpi"><span class="lbl">Aprovadas</span><span class="v" style="color:var(--ok)">${M.aprov}</span><span class="d">${fin ? esc(W.fmtBRLk(M.valorAprov)) : 'cotações'}</span></div>
+        <div class="kpi"><span class="lbl">Aprovadas</span><span class="v" style="color:var(--ok)">${M.aprov}</span><span class="d">${fin ? esc(W.fmtBRL(M.valorAprov)) : 'cotações'}</span></div>
         <div class="kpi"><span class="lbl">Fretes cotados</span><span class="v">${M.fretes}</span><span class="d">no mês</span></div>
         <div class="kpi"><span class="lbl">Tarefas concluídas</span><span class="v">${M.agFeitas}</span><span class="d">na agenda</span></div>
         ${fin ? `<div class="kpi"><span class="lbl">Resultado realizado</span><span class="v" style="color:${res >= 0 ? 'var(--ok)' : 'var(--crit)'};font-size:19px">${esc(W.fmtBRL(res))}</span><span class="d">receitas menos despesas pagas</span></div>` : ''}</div>

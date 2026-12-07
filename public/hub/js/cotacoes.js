@@ -65,7 +65,7 @@
         <div class="kpi"><span class="lbl">Rascunho</span><span class="v">${n('draft')}</span><span class="d">em montagem</span></div>
         <div class="kpi"><span class="lbl">Aguardando o Samir</span><span class="v">${n('wait')}</span><span class="d ${n('wait') ? 'bad' : 'good'}">${n('wait') ? 'aprovar a margem' : 'nada pendente'}</span></div>
         <div class="kpi"><span class="lbl">Aprovadas</span><span class="v">${n('ok')}</span><span class="d">proposta liberada</span></div>
-        <div class="kpi"><span class="lbl">Aprovadas no mês</span><span class="v">${aprovMes.length}</span><span class="d">${W.fmtBRLk(aprovMes.reduce((a, q) => a + (+q.preco || 0), 0))}</span></div></div>
+        <div class="kpi"><span class="lbl">Aprovadas no mês</span><span class="v">${aprovMes.length}</span><span class="d">${W.fmtBRL(aprovMes.reduce((a, q) => a + (+q.preco || 0), 0))}</span></div></div>
       ${podeAprovar() && nPisCofinsAntigo() ? `<div class="box" style="border-left:4px solid var(--warn,#d97706)"><div class="box-h"><h2>PIS/COFINS da saída: ${nPisCofinsAntigo()} cotação(ões) aprovada(s) na conta antiga</h2><button class="btn" id="cpc0612">Ver diferenças</button></div>
         <p class="note">Desde 06/12 a base é a NF de saída exibida, sem o ICMS, com COFINS de 7,6%. Rascunhos já calculam assim. As aprovadas e os lançamentos não mudam sozinhos: você decide uma a uma, com o preço aprovado mantido.</p></div>` : ''}
       <div class="box"><div class="box-h"><h2>Cotações salvas</h2><span class="note">${lista.length} de ${H.db.qindex.length}</span></div>
