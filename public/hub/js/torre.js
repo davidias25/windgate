@@ -38,7 +38,7 @@
     const F = {
       caixaHoje: () => { const x = W.caixaHoje(db, 'todas', h); return { v: x.temExtrato ? k$(x.total) : '—', d: x.temExtrato ? W.composicaoCaixa(x, k$) + ((x.diferencas || []).length ? ' · sistema × banco ' + x.diferencas.map(y => y.banco + ' ' + k$(y.dif)).join(', ') : '') + (x.distorcido ? ' · pode estar distorcido' : '') : 'sem extrato', ir: 'financeiro|caixa' }; },
       fimMes: () => { const x = c.cx(); return { v: k$(x.fimMes), d: `${k$(x.caixa.total)} + ${k$(x.receber)} − ${k$(x.pagarOps + x.pagarFixas)}`, cor: x.abaixoMinimo ? 'var(--crit)' : 'var(--ok)', ir: 'financeiro|caixa' }; },
-      lucroRealizar: () => { const x = c.cart(); return { v: k$(x.total.lucroRealizar), d: `${x.total.n} operação(ões) em andamento`, ir: 'financeiro|carteira' }; },
+      lucroRealizar: () => { const x = W.lucroEmCarteira(db, 'todas', h); return { v: brl(x.total), d: `${x.n} operação(ões) em andamento · ${brl(x.recebido)} já recebido como adiantamento`, ir: 'financeiro|carteira' }; },
       fechadoMes: () => { const ids = W.fechadasNoMes(db, h.slice(0, 7)), rs = Object.fromEntries(W.resultadoPorOp(db, 'todas').map(r => [r.op, r])), luc = ids.reduce((a, id) => a + ((rs[id] || {}).resultado || 0), 0), meta = +(((db.hubPainel || {})._meta || {}).mensal || {})[h.slice(0, 7)] || 0;
         return { v: k$(luc), d: `lucro de ${ids.length} contrato(s)${meta ? ' · meta ' + meta + ' contratos' : ' · meta a definir'}`, cor: meta && ids.length >= meta ? 'var(--ok)' : null, ir: 'financeiro|indicadores' }; },
       opsAtrasadas: () => ({ v: String(atrasadas.length), d: atrasadas.slice(0, 3).map(o => o.id).join(' · ') || 'tudo no prazo', cor: atrasadas.length ? 'var(--crit)' : 'var(--ok)', ir: 'ops' }),

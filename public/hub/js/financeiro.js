@@ -31,7 +31,7 @@
 
   /* ---------------- Carteira ---------------- */
   function carteira(el) {
-    const c = W.carteiraOps(H.db, emp(), S.filtro, W.hojeISO()), T = c.total, max = Math.max(1, ...c.linhas.map(l => Math.max(0, l.lucro)));
+    const c = W.carteiraOps(H.db, emp(), S.filtro, W.hojeISO()), T = c.total, LC = W.lucroEmCarteira(H.db, emp(), W.hojeISO()), max = Math.max(1, ...c.linhas.map(l => Math.max(0, l.lucro)));
     const nomeOp = l => `${l.mae ? `<button class="btn ghost sm" data-abre="${esc(l.op)}" aria-label="Abrir clientes" style="padding:0 6px">${S.abertas[l.op] ? '▾' : '▸'}</button> ` : ''}<b class="mono">${esc(l.op)}</b>${l.cliente ? ' · ' + esc(l.cliente) : ''}`;
     const barra = l => { const w = Math.max(2, Math.max(0, l.lucro) / max * 100), dentro = l.lucro > 0 ? Math.min(100, Math.max(0, l.caixa) / l.lucro * 100) : 0;
       return `<div style="display:flex;gap:12px;align-items:center;padding:4px 0"><div style="width:240px;font-size:13px">${nomeOp(l)}<div class="note">${esc(W.stMeta(l.status).l || '')}${l.filhas ? ' · ' + l.filhas.length + ' clientes' : ''}</div></div>
@@ -40,24 +40,25 @@
     const linhaT = (l, filha) => `<tr class="click" data-op="${esc(l.op)}"><td>${filha ? '&nbsp;&nbsp;&nbsp;↳ ' : ''}${filha ? `<b class="mono">${esc(l.op)}</b> · ${esc(l.cliente)}` : nomeOp(l)}</td><td>${l.status ? H.pillStatus(l.status) : ''}</td>
       ${['receita', 'custo', 'lucro'].map(x => `<td class="num">${brl(l[x])}</td>`).join('')}<td class="num" style="color:${l.abaixo ? 'var(--crit)' : ''}">${pct(l.margem)}</td>
       <td class="num">${brl(l.recebido)}</td><td class="num">${brl(l.pago)}</td><td class="num">${brl(l.faltaReceber)}</td><td class="num">${brl(l.faltaPagar)}</td>
-      <td class="num" style="font-weight:700;color:${l.lucroRealizar < 0 ? 'var(--crit)' : 'var(--ink)'}">${brl(l.lucroRealizar)}</td>
+      <td class="num" style="color:${l.saldoRealizar < 0 ? 'var(--crit)' : 'var(--ink)'}">${brl(l.saldoRealizar)}</td><td class="num" style="font-weight:700;color:${l.lucroAberto < 0 ? 'var(--crit)' : 'var(--ink)'}">${brl(l.lucroAberto)}</td>
       <td>${l.proximo ? `${W.dataBR(l.proximo.data)} · ${l.proximo.receber ? 'receber' : 'pagar'} ${k(l.proximo.valor)}${l.proximo.vencido ? ' <span class="pill crit">vencido</span>' : ''}` : '<span class="note">—</span>'}</td></tr>`;
     const top = c.linhas.slice(0, 8), resto = c.linhas.slice(8);
     el.innerHTML = `<div class="btns" style="margin-bottom:10px"><div class="seg">${[['andamento', 'Em andamento'], ['mes', 'Concluídas no mês'], ['todas', 'Todas']].map(([v, l]) => `<button data-filtro="${v}" class="${S.filtro === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-      <div class="kpis" style="grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:14px">
+      <div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:14px">
         ${kpi('Lucro previsto', k(T.lucro), `${T.n} operação(ões) · margem ${pct(T.margem)} s/ receita`)}
         ${kpi('Lucro garantido', k(T.garantido), 'custos 100% pagos', 'var(--ok)')}
-        ${kpi('Lucro a realizar', k(T.lucroRealizar), `falta receber ${k(T.faltaReceber)} − falta pagar ${k(T.faltaPagar)}`)}
+        ${kpi('Lucro em carteira', k(LC.total), `${LC.n} operação(ões) em andamento · margem ${pct(LC.margem)}`)}
+        ${kpi('Saldo de caixa a realizar', k(T.saldoRealizar), 'falta receber − falta pagar · inclui adiantamento de cliente (não é lucro)')}
         ${kpi('Já está em caixa', k(T.caixa), 'recebido − pago · inclui adiantamento (não é lucro)', 'var(--blue)')}
         ${kpi('Abaixo do mínimo', String(c.abaixo.length), c.abaixo.slice(0, 3).map(x => `${x.op} ${pct(x.margem)}`).join(' · ') || 'margem ≥ 10% e FCL ≥ R$ 30 mil', c.abaixo.length ? 'var(--crit)' : 'var(--ok)')}</div>
       <div class="box" style="margin-bottom:14px"><div class="box-h"><h2>Lucro por operação</h2><span class="note"><span style="color:var(--blue)">■</span> já em caixa · <span style="color:#9DB4DD">■</span> a realizar · margem s/ receita</span></div><div class="box-b">
         ${top.map(barra).join('') || '<p class="empty">Nenhuma operação neste filtro.</p>'}
         ${resto.length ? `<p class="note">+ ${resto.map(l => esc(l.op)).join(', ')} · ${k(resto.reduce((a, l) => a + l.lucro, 0))} somados</p>` : ''}
         <p class="note">▸ contêiner compartilhado: uma linha com o total; clique abre os clientes.</p></div></div>
-      <div class="box"><div class="box-h"><h2>Detalhe por operação</h2><span class="note">R$</span></div><div class="tw"><table><thead><tr><th>Operação</th><th>Etapa</th><th class="num">Receita</th><th class="num">Custo</th><th class="num">Lucro</th><th class="num">Margem</th><th class="num">Recebido</th><th class="num">Pago</th><th class="num">Falta receber</th><th class="num">Falta pagar</th><th class="num">Lucro a realizar</th><th>Próximo evento</th></tr></thead><tbody>
+      <div class="box"><div class="box-h"><h2>Detalhe por operação</h2><span class="note">R$</span></div><div class="tw"><table><thead><tr><th>Operação</th><th>Etapa</th><th class="num">Receita</th><th class="num">Custo</th><th class="num">Lucro</th><th class="num">Margem</th><th class="num">Recebido</th><th class="num">Pago</th><th class="num">Falta receber</th><th class="num">Falta pagar</th><th class="num">Saldo a realizar (caixa)</th><th class="num">Lucro em aberto</th><th>Próximo evento</th></tr></thead><tbody>
         ${c.linhas.map(l => linhaT(l) + (l.filhas && S.abertas[l.op] ? l.filhas.map(f => linhaT(f, true)).join('') : '')).join('')}</tbody>
-        <tfoot><tr><td colspan="2">Total (${T.n})</td><td class="num">${brl(T.receita)}</td><td class="num">${brl(T.custo)}</td><td class="num">${brl(T.lucro)}</td><td class="num">${pct(T.margem)}</td><td></td><td></td><td class="num">${brl(T.faltaReceber)}</td><td class="num">${brl(T.faltaPagar)}</td><td class="num">${brl(T.lucroRealizar)}</td><td></td></tr></tfoot></table></div>
-        <p class="note box-b">Lucro a realizar negativo = o cliente já adiantou mais do que a operação lucra; esse dinheiro ainda vai sair para fábrica, frete e impostos.</p></div>`;
+        <tfoot><tr><td colspan="2">Total (${T.n})</td><td class="num">${brl(T.receita)}</td><td class="num">${brl(T.custo)}</td><td class="num">${brl(T.lucro)}</td><td class="num">${pct(T.margem)}</td><td></td><td></td><td class="num">${brl(T.faltaReceber)}</td><td class="num">${brl(T.faltaPagar)}</td><td class="num">${brl(T.saldoRealizar)}</td><td class="num"><b>${brl(T.lucroAberto)}</b></td><td></td></tr></tfoot></table></div>
+        <p class="note box-b">Saldo a realizar (caixa) = falta receber − falta pagar: negativo quando o cliente já adiantou mais do que a operação lucra (esse dinheiro ainda vai sair para fábrica, frete e impostos). Lucro em aberto = lucro da operação enquanto não está Concluída/Entregue.</p></div>`;
     el.querySelectorAll('[data-filtro]').forEach(b => b.onclick = () => { S.filtro = b.dataset.filtro; H.render(); });
     el.querySelectorAll('[data-abre]').forEach(b => b.onclick = e => { e.stopPropagation(); S.abertas[b.dataset.abre] = !S.abertas[b.dataset.abre]; H.render(); });
     el.querySelectorAll('tr[data-op]').forEach(tr => tr.onclick = () => H.ir('ficha', tr.dataset.op));

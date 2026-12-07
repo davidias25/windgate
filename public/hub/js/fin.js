@@ -192,18 +192,29 @@
   H.telas.resop = function (el) {
     if (!H.podeFin()) { el.innerHTML = '<div class="banner">Acesso restrito ao Financeiro.</div>'; return; }
     /* Mesma regra da Carteira: contêiner compartilhado = uma linha da mãe com o total; ▸ abre as filhas. */
-    const cart = W.carteiraOps(H.db, F.empresa, 'todas', W.hojeISO()), rs = cart.linhas.slice().sort((a, b) => String(b.op).localeCompare(String(a.op), 'pt-BR', { numeric: true }));
-    const tot = { rec: cart.total.receita, desp: cart.total.custo, res: cart.total.lucro, sr: cart.total.faltaReceber };
+    const cart = W.carteiraOps(H.db, F.empresa, 'todas', W.hojeISO()), ops = Object.fromEntries((H.db.ops || []).filter(o => o && o.id).map(o => [o.id, o]));
+    /* Filtro Em andamento / Concluídas / Todas: andamento = etapa que não é Concluída nem Entregue (sem cadastro = concluída). */
+    const fRes = H.resopFiltro = H.resopFiltro || 'todas', andando = r => W.emCarteira(ops[r.op]);
+    const rs = cart.linhas.filter(r => fRes === 'todas' || (fRes === 'andamento') === andando(r)).sort((a, b) => String(b.op).localeCompare(String(a.op), 'pt-BR', { numeric: true }));
+    const r2 = v => Math.round((+v + Number.EPSILON) * 100) / 100, soma = (xs, k) => r2(xs.reduce((a, r) => a + (r[k] || 0), 0));
+    const tot = { rec: soma(rs, 'receita'), desp: soma(rs, 'custo'), res: soma(rs, 'lucro'), sr: soma(rs, 'faltaReceber') };
+    const lucAnd = cart.total.lucroAberto, lucTot = cart.total.lucro, lucConc = r2(lucTot - lucAnd);
     const abertas = H.resopAbertas = H.resopAbertas || {};
     const linha = (r, filha) => `<tr class="click" data-op="${esc(r.op)}"><td class="mono">${filha ? '&nbsp;&nbsp;↳ ' : ''}${r.filhas ? `<button class="btn ghost sm" data-abre="${esc(r.op)}" aria-label="Abrir clientes" style="padding:0 6px">${abertas[r.op] ? '▾' : '▸'}</button> ` : ''}<b>${esc(r.op)}</b><br><small class="note">${esc(r.cliente || '')}</small></td><td>${r.status ? H.pillStatus(r.status) : '<span class="note">—</span>'}</td>
         <td class="num">${W.fmtBRL(r.receita)}</td><td class="num">${W.fmtBRL(r.custo)}</td><td class="num ${r.lucro < 0 ? 'neg' : 'pos'}"><b>${W.fmtBRL(r.lucro)}</b></td>
         <td class="num">${r.margem == null ? '—' : (r.margem * 100).toFixed(1) + '%'}</td><td class="num">${W.fmtBRL(r.faltaReceber)}</td><td class="num ${r.caixa < 0 ? 'neg' : ''}">${W.fmtBRL(r.caixa)}</td></tr>`;
     el.innerHTML = `
       <div class="head"><div><h1>Resultado por operação</h1><p class="sub">Operação inteira, todos os meses: receita, custos, margem e o que ainda falta receber. Contêiner compartilhado numa linha só (▸ abre os clientes).</p></div>${filtrosTopo()}</div>
+      <div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:12px">
+        <div class="kpi"><span class="lbl">Lucro total</span><span class="v">${W.fmtBRL(lucTot)}</span><span class="d">${cart.linhas.length} operação(ões)</span></div>
+        <div class="kpi"><span class="lbl">Lucro das operações em andamento</span><span class="v">${W.fmtBRL(lucAnd)}</span><span class="d">= lucro em carteira</span></div>
+        <div class="kpi"><span class="lbl">Lucro das concluídas</span><span class="v">${W.fmtBRL(lucConc)}</span><span class="d">Concluída, Entregue ou sem etapa</span></div></div>
+      <div class="btns" style="margin-bottom:10px"><div class="seg">${[['andamento', 'Em andamento'], ['concluidas', 'Concluídas'], ['todas', 'Todas']].map(([v, l]) => `<button data-resf="${v}" class="${fRes === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="box"><div class="tw"><table><thead><tr><th>Operação</th><th>Etapa</th><th class="num">Receita</th><th class="num">Custos</th><th class="num">Resultado</th><th class="num">Margem s/ receita</th><th class="num">Falta receber</th><th class="num">Caixa hoje</th></tr></thead><tbody>
       ${rs.map(r => linha(r) + (r.filhas && abertas[r.op] ? r.filhas.map(f => linha(f, true)).join('') : '')).join('')}
       </tbody><tfoot><tr><td colspan="2">Total</td><td class="num">${W.fmtBRL(tot.rec)}</td><td class="num">${W.fmtBRL(tot.desp)}</td><td class="num">${W.fmtBRL(tot.res)}</td><td class="num">${tot.rec ? (tot.res / tot.rec * 100).toFixed(1) + '%' : '—'}</td><td class="num">${W.fmtBRL(tot.sr)}</td><td></td></tr></tfoot></table></div></div>`;
     ligarTopo(el);
+    el.querySelectorAll('[data-resf]').forEach(b => b.onclick = () => { H.resopFiltro = b.dataset.resf; H.render(); });
     el.querySelectorAll('[data-abre]').forEach(b => b.onclick = e => { e.stopPropagation(); abertas[b.dataset.abre] = !abertas[b.dataset.abre]; H.render(); });
     el.querySelectorAll('[data-op]').forEach(x => x.onclick = () => H.ir('ficha', x.dataset.op));
   };

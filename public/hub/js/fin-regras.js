@@ -575,8 +575,10 @@
 
   /**
    * Carteira de operações. Por operação: recebido = receita − falta receber; pago = recebido − caixa hoje;
-   * falta pagar = custo − pago; lucro a realizar = falta receber − falta pagar; lucro garantido = recebido − custo
-   * só com tudo pago. Contêiner compartilhado = uma linha da mãe (filhas em `filhas`), sem contar em dobro.
+   * falta pagar = custo − pago; saldo a realizar (caixa) = falta receber − falta pagar (inclui adiantamento: não é lucro);
+   * lucro em aberto = lucro da operação enquanto não está Concluída/Entregue (sem etapa = concluída); lucro garantido =
+   * recebido − custo só com tudo pago. Contêiner compartilhado = uma linha da mãe (filhas em `filhas`), sem contar em dobro.
+   * `lucroRealizar` guarda o saldo a realizar (nome antigo, mantido para quem já lê o campo).
    * filtro: 'andamento' (padrão) · 'mes' (concluídas no mês) · 'todas'.
    */
   function carteiraOps(db, empresa, filtro, hoje) {
@@ -586,6 +588,7 @@
     const abertos = (db.fin || []).filter(l => l && W.daOperacao(l) && !W.realizado(l) && !W.transferencia(l) && !W.ehEmprestimo(l) && W.empresaOk(l, emp));
     const linha = (id, ids) => {
       const zs = ids.map(i => rs[i]).filter(Boolean);
+      const lucroAberto = r2(ids.reduce((a, i) => a + (rs[i] && emCarteira(ops[i]) ? (rs[i].receita || 0) - (rs[i].despesa || 0) : 0), 0));
       const s = k => zs.reduce((a, r) => a + (r[k] || 0), 0);
       const receita = s('receita'), custo = s('despesa'), lucro = receita - custo, caixa = s('caixa'), faltaReceber = s('rp');
       const recebido = receita - faltaReceber, pago = recebido - caixa, faltaPagar = custo - pago, lucroRealizar = faltaReceber - faltaPagar;
@@ -595,7 +598,8 @@
       if (prox.length) { const d = W.vencDe(prox[0]), t = W.ehReceita(prox[0]), mesmo = prox.filter(l => W.vencDe(l) === d && W.ehReceita(l) === t);
         proximo = { data: d, receber: t, valor: somaV(mesmo), desc: mesmo.length > 1 ? `${mesmo.length} lançamentos` : (prox[0].descCliente || prox[0].desc || ''), vencido: d < h }; }
       const o = ops[id] || {}, margem = receita ? lucro / receita : null;
-      return { op: id, cliente: o.cliente || '', status: o.status || '', receita, custo, lucro, margem, caixa, recebido, pago, faltaReceber, faltaPagar, lucroRealizar, garantido, proximo,
+      return { op: id, cliente: o.cliente || '', status: o.status || '', receita: r2(receita), custo: r2(custo), lucro: r2(lucro), margem, caixa: r2(caixa), recebido: r2(recebido), pago: r2(pago), faltaReceber: r2(faltaReceber), faltaPagar: r2(faltaPagar),
+        lucroRealizar: r2(lucroRealizar), saldoRealizar: r2(lucroRealizar), lucroAberto, garantido: r2(garantido), proximo,
         abaixo: (margem != null && margem < 0.10) || (ehFCL(db, o) && lucro < 30000 && receita > 0) };
     };
     const noFiltro = o => {
@@ -612,10 +616,23 @@
       if (mae) { l.filhas = filhasIds.sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true })).map(i => linha(i, [i])); l.cliente = l.filhas.map(x => (ops[x.op] || {}).cliente).filter(Boolean).join(' + ') || l.cliente; l.mae = true; }
       return l;
     }).filter(l => l.receita || l.custo).sort((a, b) => b.lucro - a.lucro);
-    const t = k => linhas.reduce((a, l) => a + l[k], 0);
-    const total = { n: linhas.length, receita: t('receita'), custo: t('custo'), lucro: t('lucro'), caixa: t('caixa'), faltaReceber: t('faltaReceber'), faltaPagar: t('faltaPagar'), lucroRealizar: t('lucroRealizar'), garantido: t('garantido') };
+    const t = k => r2(linhas.reduce((a, l) => a + l[k], 0));
+    const total = { n: linhas.length, receita: t('receita'), custo: t('custo'), lucro: t('lucro'), caixa: t('caixa'), recebido: t('recebido'), pago: t('pago'), faltaReceber: t('faltaReceber'), faltaPagar: t('faltaPagar'),
+      lucroRealizar: t('lucroRealizar'), saldoRealizar: t('saldoRealizar'), lucroAberto: t('lucroAberto'), garantido: t('garantido') };
     total.margem = total.receita ? total.lucro / total.receita : null;
     return { linhas, total, abaixo: linhas.filter(l => l.abaixo) };
+  }
+  /** Em carteira = cadastrada, não é estudo e a etapa não é Concluída nem Entregue. Sem cadastro (ex.: "OP13 14, 15") = concluída. */
+  function emCarteira(o) { return !!o && !ehEstudo(o) && W.emAndamento(o); }
+
+  /**
+   * Lucro em carteira = soma de (receita − custo, realizado + previsto) das operações em andamento. Uma função para
+   * Carteira e Torre: o mesmo número nos dois. Contêiner compartilhado pela soma das filhas, sem contar em dobro.
+   * Também devolve o que já foi recebido dessas operações (adiantamento de cliente) e o saldo de caixa a realizar.
+   */
+  function lucroEmCarteira(db, empresa, hoje) {
+    const c = carteiraOps(db, empresa || 'todas', 'andamento', hoje), T = c.total;
+    return { total: T.lucroAberto, n: T.n, receita: T.receita, margem: T.receita ? T.lucroAberto / T.receita : null, recebido: T.recebido, saldoRealizar: T.saldoRealizar, linhas: c.linhas };
   }
 
   /**
@@ -715,7 +732,7 @@
     return { ok: true };
   }
 
-  return { carteiraOps, caixaDoMes, indicadoresGestao, caixaMinimo, salvarCaixaMinimo, CAIXA_MINIMO_PADRAO, fimDoMes, caixaHoje, composicaoCaixa, TIPOS_CONTA, ehBanco, contasBancarias, migrarContas, movimentoDaChave, vincularGrupo, desvincularGrupo, vincularUm, sugestoesConciliacao, corrigirDataPagamento, mudarConta, MOTIVOS_SEM_NOTA, MOTIVO_EXIGE_OBS, motivosSemNota, NATUREZAS, naturezas, TIPOS_CONTRAPARTE, SEM_DOCUMENTO, TIPOS_COMPROVANTE,
+  return { carteiraOps, lucroEmCarteira, emCarteira, caixaDoMes, indicadoresGestao, caixaMinimo, salvarCaixaMinimo, CAIXA_MINIMO_PADRAO, fimDoMes, caixaHoje, composicaoCaixa, TIPOS_CONTA, ehBanco, contasBancarias, migrarContas, movimentoDaChave, vincularGrupo, desvincularGrupo, vincularUm, sugestoesConciliacao, corrigirDataPagamento, mudarConta, MOTIVOS_SEM_NOTA, MOTIVO_EXIGE_OBS, motivosSemNota, NATUREZAS, naturezas, TIPOS_CONTRAPARTE, SEM_DOCUMENTO, TIPOS_COMPROVANTE,
     situacaoLanc: situacao, contraparteOk, notaOk, comprovanteOk, classificado, somaNotas, contasAtivas, contaDoLanc, saldosExtrato, parecido,
     normalizarLeitura, empresaDoDoc, sugerirComprovante, legendaDoComprovante, aplicarComprovante, sugerirNotas, casarTransferencias, fechamento, PENDENCIAS,
     notaTexto, COLUNAS_PACOTE, linhasPacote };

@@ -197,7 +197,7 @@
   /* ---------- Cards e blocos por função; personalizar ---------- */
   /* cap: exigida para entrar na lista da pessoa. fin = valor financeiro; equipe = equipe e ranking. */
   const CARDS = {
-    caixaHoje: { l: 'Caixa hoje', cap: 'fin.ver' }, fimMes: { l: 'Caixa fim do mês', cap: 'fin.ver' }, lucroRealizar: { l: 'Lucro a realizar', cap: 'fin.resultado' },
+    caixaHoje: { l: 'Caixa hoje', cap: 'fin.ver' }, fimMes: { l: 'Caixa fim do mês', cap: 'fin.ver' }, lucroRealizar: { l: 'Lucro em carteira', cap: 'fin.resultado' },
     fechadoMes: { l: 'Fechado no mês', cap: 'fin.resultado' }, opsAtrasadas: { l: 'Ops atrasadas' }, aguardando: { l: 'Aguardando você', cap: 'fin.autorizar' },
     opsAtivas: { l: 'Ops ativas' }, travando: { l: 'Travando' }, tarefasAtrasadas: { l: 'Tarefas atrasadas' }, cotacoesSamir: { l: 'Cotações c/ Samir' },
     pagar7: { l: 'A pagar 7 dias', cap: 'fin.ver' }, receber7: { l: 'A receber 7 dias', cap: 'fin.ver' },
