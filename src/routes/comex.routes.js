@@ -249,7 +249,8 @@ module.exports = function registrar(app, ctx) {
   /* Servidor MCP (só leitura) */
   app.post('/mcp', async (req, res) => {
     const tk = process.env.WINDGATE_MCP_TOKEN, h = String(req.get('authorization') || '');
-    if (!tk || h !== 'Bearer ' + tk) return res.status(401).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Não autorizado' } });
+    const okMcp = (tk && h === 'Bearer ' + tk) || (h.startsWith('Bearer ') && auth.ehChaveServico(h.slice(7)));
+    if (!okMcp) return res.status(401).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Não autorizado' } });
     await pronto();
     const msgs = Array.isArray(req.body) ? req.body : [req.body];
     const out = msgs.map(m => mcp.tratar(m, db() || {}, W)).filter(Boolean);
