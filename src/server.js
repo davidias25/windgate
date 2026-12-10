@@ -191,7 +191,8 @@ app.post('/api/auth/login', async (req, res) => {
     usuario,
     nome: u.nome || usuario,
     ehDiretoria: auth.ehDiretoria(usuario),
-    validadeHoras: auth.HORAS_VALIDADE
+    validadeHoras: auth.temSessaoLonga(usuario) ? auth.DIAS_SESSAO_LONGA * 24 : auth.HORAS_VALIDADE,
+    sessaoLonga: auth.temSessaoLonga(usuario)
   });
 });
 
@@ -1061,7 +1062,8 @@ app.get('/api/integracoes', auth.exigirTokenSeAtiva, async (req, res) => {
     itau: { ok: require('./services/bancos.service').configurado('itau'), detalhe: 'API de Extrato (JeT) · client_id pelo gerente + certificado dinâmico' },
     trackingWebhook: { ok: tem('SHIPSGO_WEBHOOK_TOKEN'), detalhe: 'ShipsGo avisa o sistema a cada evento (ETA, descarga)' },
     ptax: { ok: true, detalhe: 'dólar PTAX do Banco Central (público, sem chave)' },
-    mcp: { ok: tem('WINDGATE_MCP_TOKEN'), detalhe: 'Claude consulta o Hub (só leitura) em /mcp' },
+    mcp: { ok: tem('WINDGATE_MCP_TOKEN') || tem('WINDGATE_CLAUDE_TOKEN'), detalhe: 'Claude consulta o Hub (só leitura) em /mcp' },
+    claude: { ok: tem('WINDGATE_CLAUDE_TOKEN'), detalhe: 'Chave de serviço do Claude: automações entram no Hub como o usuário Claude, sem PIN' },
     boletos: { ok: tem('ASAAS_API_KEY'), detalhe: 'Asaas: boleto e Pix' }
   } });
 });
