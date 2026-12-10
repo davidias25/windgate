@@ -41,17 +41,21 @@ function conteudo(x) {
   return { texto: String(t).replace(/\s+/g, ' ').trim(), anexo };
 }
 /** Quem é a conversa: grupo, cliente do CRM, equipe, fornecedor (número estrangeiro) ou outro. */
+const GRUPO_WG = /windgate|wind gate|sf trading|\bjet\b|duna|agil|despach|mesa de cambio|nicolau|claver|mirae|\bnsl\b|salco|cbs|gn digital/;
 function classificar(c, db) {
-  const jid = String(c.remoteJid || ''), nome = c.pushName || c.name || '';
+  const jid = String(c.remoteJid || ''), nome = c.pushName || c.name || '', n = semAc(nome);
   if (jid.endsWith('@g.us')) {
-    const n = semAc(nome);
-    return /\bop ?\d/.test(n) ? 'grupo de operação' : /equipe|financeiro|despach|agil|windgate/.test(n) ? 'grupo da equipe' : 'grupo';
+    if (/\bop ?\d/.test(n)) return 'grupo de operação';
+    if (GRUPO_WG.test(n) || (/equipe|financeiro/.test(n) && !/villa|odara|arena|familia/.test(n))) return 'grupo da equipe';
+    return 'grupo';
   }
-  const fone = digitos(jid.split('@')[0]);
-  const cli = (db.crm || []).find(x => x && digitos(x.fone).length >= 8 && fone.endsWith(digitos(x.fone).slice(-8)));
-  if (cli) return 'cliente';
-  if (EQUIPE.some(p => semAc(nome).split(/\s+/)[0] === p)) return 'equipe';
-  if (jid.endsWith('@s.whatsapp.net') && fone && !fone.startsWith('55')) return 'fornecedor';
+  const fone = digitos(jid.split('@')[0]), ehFone = jid.endsWith('@s.whatsapp.net');
+  const crm = (db.crm || []).filter(Boolean);
+  if (ehFone && crm.some(x => digitos(x.fone).length >= 8 && fone.endsWith(digitos(x.fone).slice(-8)))) return 'cliente';
+  if (EQUIPE.some(p => n.split(/\s+/)[0] === p)) return 'equipe';
+  /* Contato com id novo do WhatsApp (@lid, sem número): reconhece o cliente pelo nome completo do CRM. */
+  if (n.split(/\s+/).length >= 2 && crm.some(x => [x.nome, x.empresa].some(v => { const m = semAc(v); return m.split(/\s+/).length >= 2 && (m === n || n.includes(m) || m.includes(n)); }))) return 'cliente';
+  if (ehFone && fone && !fone.startsWith('55')) return 'fornecedor';
   return 'outro';
 }
 async function conversas(db, a) {
@@ -94,9 +98,10 @@ async function semResposta(db, a) {
   a = a || {};
   const cs = await conversas(db, { horas: Math.min(+a.horas || 72, 24 * 14), limite: 200 });
   const min = +a.minimoHoras >= 0 ? +a.minimoHoras : 1;
-  const pend = cs.filter(c => c.ultimaDe && c.ultimaDe !== 'Samir' && c.horasAtras >= min && (a.incluirOutros || c.tipo !== 'outro') && !/^(ok|obrigad|valeu|👍|blz|beleza|show)\b/i.test(c.previa));
+  /* Contato avulso fora do CRM entra (pode ser cliente novo); grupo pessoal só com incluirOutros. */
+  const pend = cs.filter(c => c.ultimaDe && c.ultimaDe !== 'Samir' && c.horasAtras >= min && (a.incluirOutros || c.tipo !== 'grupo') && !/^(ok|obrigad|valeu|👍|blz|beleza|show)\b/i.test(c.previa));
   const grupos = {};
-  pend.forEach(c => { const g = c.tipo === 'cliente' ? 'clientes' : c.tipo === 'equipe' || c.tipo === 'grupo da equipe' ? 'equipe' : c.tipo === 'fornecedor' ? 'fornecedores' : c.tipo === 'grupo de operação' ? 'grupos de operação' : c.tipo === 'outro' ? 'outros contatos' : 'outros grupos'; (grupos[g] = grupos[g] || []).push(c); });
+  pend.forEach(c => { const g = c.tipo === 'cliente' ? 'clientes' : c.tipo === 'equipe' || c.tipo === 'grupo da equipe' ? 'equipe' : c.tipo === 'fornecedor' ? 'fornecedores' : c.tipo === 'grupo de operação' ? 'grupos de operação' : c.tipo === 'outro' ? 'contatos fora do CRM (podem ser clientes novos)' : 'outros grupos'; (grupos[g] = grupos[g] || []).push(c); });
   return { total: pend.length, obs: 'Última mensagem de outra pessoa e sem resposta do Samir. Em grupo, alguém da equipe pode já ter respondido depois: confira com whatsapp_ler.', porTipo: grupos };
 }
 module.exports = { configurado, conversas, ler, anexo, semResposta, classificar };
