@@ -1,0 +1,96 @@
+/**
+ * WhatsApp do Samir (Evolution API, no servidor de automação), só leitura, para o conector do Claude:
+ * conversas recentes, mensagens de uma conversa, anexos e o que está sem resposta.
+ * Variáveis no Render: EVOLUTION_KEY (obrigatória), EVOLUTION_URL (padrão o servidor da MustHost)
+ * e EVOLUTION_INSTANCIA (padrão "samir"). Enviar mensagem NÃO existe aqui.
+ */
+const URL_PADRAO = 'https://whatsapp.187-108-193-146.sslip.io';
+const base = () => String(process.env.EVOLUTION_URL || URL_PADRAO).replace(/\/+$/, '');
+const inst = () => process.env.EVOLUTION_INSTANCIA || 'samir';
+const configurado = () => !!process.env.EVOLUTION_KEY;
+const H = 3600 * 1000;
+
+async function api(caminho, corpo, ms) {
+  if (!configurado()) throw new Error('WhatsApp não configurado: falta EVOLUTION_KEY no Render.');
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 120000);
+  try {
+    const r = await fetch(`${base()}${caminho}/${inst()}`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: process.env.EVOLUTION_KEY }, body: JSON.stringify(corpo || {}), signal: ctl.signal });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(`WhatsApp respondeu ${r.status}${j && j.message ? ': ' + JSON.stringify(j.message).slice(0, 200) : ''}`);
+    return j;
+  } finally { clearTimeout(t); }
+}
+const lista = j => (Array.isArray(j) ? j : (j && (j.records || (j.messages && j.messages.records))) || []);
+const digitos = s => String(s || '').replace(/\D/g, '');
+const semAc = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const quando = ts => new Date((Number(ts) - 3 * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' ');
+const EQUIPE = ['davi', 'ivina', 'ivna', 'matheus', 'pedro', 'felipe', 'valdir', 'oneide'];
+
+/** Texto de uma mensagem e, se tiver, o anexo. */
+function conteudo(x) {
+  const m = x.message || {};
+  const doc = m.documentMessage || (m.documentWithCaptionMessage && m.documentWithCaptionMessage.message && m.documentWithCaptionMessage.message.documentMessage);
+  const t = m.conversation || (m.extendedTextMessage && m.extendedTextMessage.text) || (m.imageMessage && m.imageMessage.caption) || (doc && doc.caption) || (m.videoMessage && m.videoMessage.caption) || '';
+  const anexo = m.imageMessage ? { tipo: 'imagem' } : doc ? { tipo: 'documento', nome: doc.fileName || '', mime: doc.mimetype || '' } : m.audioMessage ? { tipo: 'audio' } : m.videoMessage ? { tipo: 'video' } : null;
+  return { texto: String(t).replace(/\s+/g, ' ').trim(), anexo };
+}
+/** Quem é a conversa: grupo, cliente do CRM, equipe, fornecedor (número estrangeiro) ou outro. */
+function classificar(c, db) {
+  const jid = String(c.remoteJid || ''), nome = c.pushName || c.name || '';
+  if (jid.endsWith('@g.us')) {
+    const n = semAc(nome);
+    return /\bop ?\d/.test(n) ? 'grupo de operação' : /equipe|financeiro|despach|agil|windgate/.test(n) ? 'grupo da equipe' : 'grupo';
+  }
+  const fone = digitos(jid.split('@')[0]);
+  const cli = (db.crm || []).find(x => x && digitos(x.fone).length >= 8 && fone.endsWith(digitos(x.fone).slice(-8)));
+  if (cli) return 'cliente';
+  if (EQUIPE.some(p => semAc(nome).split(/\s+/)[0] === p)) return 'equipe';
+  if (jid.endsWith('@s.whatsapp.net') && fone && !fone.startsWith('55')) return 'fornecedor';
+  return 'outro';
+}
+async function conversas(db, a) {
+  a = a || {};
+  const horas = Math.min(+a.horas || 48, 24 * 14), desde = Date.now() - horas * H, q = semAc(a.busca);
+  const cs = lista(await api('/chat/findChats', {}, 180000)).filter(c => c && c.remoteJid && !/broadcast|newsletter|status@/.test(c.remoteJid));
+  return cs.map(c => {
+    const lm = c.lastMessage || {}, ts = Number(lm.messageTimestamp || 0) * 1000;
+    return { conversa: c.remoteJid, nome: c.pushName || c.name || c.remoteJid.split('@')[0], tipo: classificar(c, db), ultima: ts ? quando(ts / 1000) : '', horasAtras: ts ? Math.round((Date.now() - ts) / H * 10) / 10 : null,
+      ultimaDe: lm.key ? (lm.key.fromMe ? 'Samir' : (lm.pushName || 'o outro lado')) : '', previa: lm.message ? conteudo(lm).texto.slice(0, 160) : '', naoLidas: c.unreadCount || 0, _ts: ts };
+  }).filter(c => c._ts >= desde && (!a.tipo || c.tipo === a.tipo || (a.tipo === 'grupo' && /grupo/.test(c.tipo))) && (!q || semAc(c.nome + ' ' + c.previa).includes(q)))
+    .sort((x, y) => y._ts - x._ts).slice(0, Math.min(+a.limite || 60, 200)).map(c => { delete c._ts; return c; });
+}
+async function acharConversa(a) {
+  if (/@/.test(String(a.conversa || ''))) return { jid: a.conversa, nome: a.conversa };
+  const q = semAc(a.conversa);
+  const cs = lista(await api('/chat/findChats', {}, 180000)).filter(c => c && semAc(c.pushName || c.name || '').includes(q));
+  if (!cs.length) return null;
+  cs.sort((x, y) => Number((y.lastMessage || {}).messageTimestamp || 0) - Number((x.lastMessage || {}).messageTimestamp || 0));
+  return { jid: cs[0].remoteJid, nome: cs[0].pushName || cs[0].name, outras: cs.slice(1, 5).map(c => c.pushName || c.name) };
+}
+async function ler(a) {
+  a = a || {};
+  const c = await acharConversa(a); if (!c) return { erro: 'Conversa não encontrada: passe o nome do contato/grupo ou o id (…@s.whatsapp.net / …@g.us).' };
+  const recs = lista(await api('/chat/findMessages', { where: { key: { remoteJid: c.jid } }, page: 1, offset: Math.min(+a.limite || 40, 150) }));
+  const msgs = recs.filter(x => x && x.key).sort((x, y) => Number(x.messageTimestamp) - Number(y.messageTimestamp)).map(x => {
+    const k = conteudo(x);
+    return { id: x.key.id, quando: quando(x.messageTimestamp), de: x.key.fromMe ? 'Samir' : (x.pushName || 'o outro lado'), texto: k.texto, anexo: k.anexo };
+  }).filter(m => m.texto || m.anexo);
+  return { conversa: c.jid, nome: c.nome, outrasComEsseNome: c.outras || [], mensagens: msgs, dica: 'Para abrir um anexo: whatsapp_anexo com a conversa e o id da mensagem.' };
+}
+/** Baixa um anexo: { mime, nome, buffer }. */
+async function anexo(a) {
+  const c = await acharConversa(a || {}); if (!c) return { erro: 'Conversa não encontrada.' };
+  const j = await api('/chat/getBase64FromMediaMessage', { message: { key: { id: a.id, remoteJid: c.jid } }, convertToMp4: false });
+  if (!j || !j.base64) return { erro: 'Não consegui baixar o anexo (mensagem antiga ou mídia apagada do celular).' };
+  return { mime: String(j.mimetype || '').split(';')[0], nome: j.fileName || '', buffer: Buffer.from(j.base64, 'base64') };
+}
+async function semResposta(db, a) {
+  a = a || {};
+  const cs = await conversas(db, { horas: Math.min(+a.horas || 72, 24 * 14), limite: 200 });
+  const min = +a.minimoHoras >= 0 ? +a.minimoHoras : 1;
+  const pend = cs.filter(c => c.ultimaDe && c.ultimaDe !== 'Samir' && c.horasAtras >= min && (a.incluirOutros || c.tipo !== 'outro') && !/^(ok|obrigad|valeu|👍|blz|beleza|show)\b/i.test(c.previa));
+  const grupos = {};
+  pend.forEach(c => { const g = c.tipo === 'cliente' ? 'clientes' : c.tipo === 'equipe' || c.tipo === 'grupo da equipe' ? 'equipe' : c.tipo === 'fornecedor' ? 'fornecedores' : c.tipo === 'grupo de operação' ? 'grupos de operação' : c.tipo === 'outro' ? 'outros contatos' : 'outros grupos'; (grupos[g] = grupos[g] || []).push(c); });
+  return { total: pend.length, obs: 'Última mensagem de outra pessoa e sem resposta do Samir. Em grupo, alguém da equipe pode já ter respondido depois: confira com whatsapp_ler.', porTipo: grupos };
+}
+module.exports = { configurado, conversas, ler, anexo, semResposta, classificar };
