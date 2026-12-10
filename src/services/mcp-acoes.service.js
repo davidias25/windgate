@@ -124,6 +124,15 @@ function tipoDoArquivo(nome, buf) {
   return 'application/octet-stream';
 }
 
+async function lerPdf(buf) {
+  if (!process.env.ANTHROPIC_API_KEY) return erro('Leitura de PDF precisa da ANTHROPIC_API_KEY no servidor do Hub.');
+  if (buf.length > 20 * 1024 * 1024) return erro('PDF acima de 20 MB.');
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify(require('./ia.service').comPensamento({ model: process.env.WINDGATE_IA_MODELO || 'claude-sonnet-5-5', max_tokens: 8000, messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') } }, { type: 'text', text: 'Transcreva o conteúdo deste documento, fiel, em texto corrido e tabelas em markdown. Não resuma nem comente.' }] }] })) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) return erro('Não consegui ler o PDF: ' + ((j.error && j.error.message) || r.status));
+  return { texto: (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n') };
+}
+
 /* ======================= Resumos ======================= */
 const lancResumo = l => ({ _id: l._id, tipo: l.tipo, valor: +l.valor || 0, vencimento: WX.vencDe(l), situacao: WX.realizado(l) ? 'Realizado' : 'Previsto', pagoEm: l.liquidadoEm || null,
   op: l.op || '', empresa: l.empresa || 'WindGate', categoria: l.categoria || '', classe: l.custo || '', desc: l.desc || '', descCliente: l.descCliente || '', contaId: l.contaId || '',
@@ -208,10 +217,10 @@ A.fin_baixar = { def: { description: 'Dá baixa (pagamento ou recebimento) num l
     return { ok: true, total: !!r.total, saldoEmAberto: r.saldo != null ? r.saldo : null, lancamento: lancResumo(x), _resumo: `Baixa ${r.total ? 'total' : 'parcial'} ${x.desc || x.op} ${WX.fmtBRL(cps.reduce((s, k) => s + k.valor, 0))}` };
   } };
 
-A.fin_editar = { def: { description: 'Edita um lançamento do Financeiro: valor, vencimento, descrição, operação, categoria, classe, conta, empresa e dados fiscais. Em lançamento já realizado, valor, vencimento, operação e empresa só mudam com forcarRealizado (pedido explícito do Samir). Pagamento autorizado que muda de valor, vencimento ou operação volta para autorização.', inputSchema: { type: 'object', properties: {
+A.fin_editar = { def: { description: 'Edita um lançamento do Financeiro: valor, vencimento, data de liquidação, descrição, operação, categoria, classe, conta, empresa e dados fiscais. Em lançamento já realizado, valor, vencimento, operação e empresa só mudam com forcarRealizado (pedido explícito do Samir). Pagamento autorizado que muda de valor, vencimento ou operação volta para autorização.', inputSchema: { type: 'object', properties: {
     id: { type: 'string' }, valor: { type: 'number' }, vencimento: { type: 'string' }, desc: { type: 'string' }, op: { type: 'string' }, categoria: { type: 'string' }, classe: { type: 'string' }, contaId: { type: 'string' }, empresa: { type: 'string' },
     descCliente: { type: 'string' }, subCliente: { type: 'string' }, liberaCliente: { type: 'string' }, naturezaContabil: { type: 'string' }, contraparte: { type: 'object', properties: { nome: { type: 'string' }, documento: { type: 'string' } } },
-    semNota: { type: 'object', properties: { motivo: { type: 'string' }, obs: { type: 'string' } } }, forcarRealizado: { type: 'boolean' } }, required: ['id'] } },
+    liquidadoEm: { type: 'string', description: 'Data de liquidação (AAAA-MM-DD) de um realizado, para casar com o extrato' }, semNota: { type: 'object', properties: { motivo: { type: 'string' }, obs: { type: 'string' } } }, forcarRealizado: { type: 'boolean' } }, required: ['id'] } },
   fn: (a, db) => {
     const l = (db.fin || []).find(x => x && x._id === a.id); if (!l) return erro('Lançamento não encontrado.');
     const c = camposLanc(a, l); if (c.erro) return c;
@@ -223,6 +232,7 @@ A.fin_editar = { def: { description: 'Edita um lançamento do Financeiro: valor,
     const aviso = [];
     if (l.autorizadoEm && mudaDinheiro.some(k => k !== 'empresa')) { c.autorizadoEm = null; c.autorizadoPor = null; aviso.push('voltou para autorização do Samir'); }
     if (c.vencimento) c.data = l.recId ? c.vencimento : (l.data || c.vencimento);
+    if (a.liquidadoEm != null) { if (!WX.realizado(l)) return erro('Data de liquidação só em lançamento realizado.'); if (!ehISO(a.liquidadoEm)) return erro('Data de liquidação em AAAA-MM-DD.'); c.liquidadoEm = a.liquidadoEm; }
     Object.assign(l, c);
     if (WX.exigeClasse && WX.exigeClasse(db, l) && !l.custo) return erro('Despesa de operação precisa da classe de custo.');
     l.alteracoes = (l.alteracoes || []).concat([{ em: new Date().toISOString(), por: POR, acao: 'editado: ' + Object.keys(c).join(', ') }]);
@@ -247,6 +257,57 @@ A.fin_anexar = { def: { description: 'Anexa comprovante ou nota fiscal (link ou 
     return { ok: true, link, lancamento: lancResumo(l), _resumo: `Anexou ${a.tipo} em ${l.desc || l._id}` };
   } };
 
+A.fin_estornar = { def: { description: 'Volta um lançamento realizado para Previsto (desfaz a baixa), guardando os comprovantes no histórico. Só com confirmado=true depois de o Samir confirmar. Baixa parcial que gerou saldo: desfaça pelo Hub.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, motivo: { type: 'string' }, confirmado: { type: 'boolean' } }, required: ['id', 'motivo', 'confirmado'] } },
+  fn: (a, db) => {
+    if (a.confirmado !== true) return erro('Confirme com o Samir e chame de novo com confirmado=true.');
+    const l = (db.fin || []).find(x => x && x._id === a.id); if (!l) return erro('Lançamento não encontrado.');
+    if (!WX.realizado(l)) return erro('Este lançamento já está previsto.');
+    if (l.baixaParcial && l.baixaParcial.saldoId) return erro('Baixa parcial com saldo em outro lançamento: desfaça pelo Hub (Financeiro).');
+    const agora = new Date().toISOString();
+    l.comprovantesEstornados = (l.comprovantesEstornados || []).concat((l.comprovantes || []).map(k => Object.assign({}, k, { estornadoEm: agora })));
+    l.comprovantes = []; l.comp = ''; l.status = 'Previsto'; l.liquidadoEm = null; l.valorPago = null; l.baixaPor = null; delete l.docCredito;
+    l.alteracoes = (l.alteracoes || []).concat([{ em: agora, por: POR, acao: 'voltou para previsto: ' + txt(a.motivo, 200) }]);
+    return { ok: true, lancamento: lancResumo(l), _resumo: `Estornou ${l.desc || l._id} (${WX.fmtBRL(l.valor)}): ${txt(a.motivo, 80)}` };
+  } };
+A.fin_extrato = { leitura: true, def: { description: 'Extrato de uma conta num período: os movimentos dos extratos importados no Hub (com o lançamento casado, se houver) e os lançamentos realizados que o Hub atribui à conta.', inputSchema: { type: 'object', properties: { contaId: { type: 'string', description: 'id de fin_contas' }, de: { type: 'string' }, ate: { type: 'string' } }, required: ['contaId'] } },
+  fn: (a, db, c) => {
+    const conta = (WX.contasAtivas(db) || []).find(x => x.id === a.contaId); if (!conta) return erro('Conta não encontrada: use fin_contas.');
+    const de = ehISO(a.de) ? a.de : c.hoje.slice(0, 8) + '01', ate = ehISO(a.ate) ? a.ate : c.hoje;
+    const ext = (db.hubExtratos || []).filter(e => e && e.contaId === conta.id);
+    const movs = ext.flatMap(e => (e.transacoes || []).map(t => ({ data: t.data, valor: r2(num(t.valor)), memo: t.memo || '', lancamentoId: t.lancId || null, extratoMes: e.mes }))).filter(t => t.data >= de && t.data <= ate).sort((x, y) => x.data.localeCompare(y.data));
+    const lancs = (db.fin || []).filter(l => l && WX.realizado(l) && WX.contaDoLanc(db, l) === conta.id).map(l => Object.assign(lancResumo(l), { liquidadoEm: String(l.liquidadoEm || '').slice(0, 10) })).filter(l => l.liquidadoEm >= de && l.liquidadoEm <= ate).sort((x, y) => x.liquidadoEm.localeCompare(y.liquidadoEm));
+    const soma = xs => r2(xs.reduce((s, x) => s + x, 0));
+    return { conta: { id: conta.id, empresa: conta.empresa, banco: conta.banco, nome: conta.nome }, de, ate,
+      extratosImportados: ext.map(e => ({ mes: e.mes, saldoInicial: e.saldoInicial, saldoFinal: e.saldo })).sort((x, y) => String(x.mes).localeCompare(String(y.mes))),
+      movimentosDoBanco: { total: movs.length, entradas: soma(movs.filter(m => m.valor > 0).map(m => m.valor)), saidas: soma(movs.filter(m => m.valor < 0).map(m => -m.valor)), linhas: movs.slice(0, 400) },
+      lancamentosDoHub: { total: lancs.length, entradas: soma(lancs.filter(l => l.tipo === 'Receita').map(l => l.valor)), saidas: soma(lancs.filter(l => l.tipo !== 'Receita').map(l => l.valor)), linhas: lancs.slice(0, 400) },
+      obs: movs.length ? '' : 'Não há extrato importado neste período para esta conta: os números do banco dependem dos extratos que o Samir manda.' };
+  } };
+A.fin_fluxo = { leitura: true, def: { description: 'Fluxo de caixa projetado dia a dia: caixa de hoje (extrato + realizados) + entradas previstas − saídas previstas, com os vencidos em aberto no primeiro dia.', inputSchema: { type: 'object', properties: { dias: { type: 'number', description: 'Padrão 30, máximo 120' }, empresa: { type: 'string', description: 'WindGate, JeT ou vazio' } } } },
+  fn: (a, db, c) => {
+    const dias = Math.min(Math.max(+a.dias || 30, 1), 120), emp = a.empresa || '';
+    const cx = WX.caixaHoje(db, emp, c.hoje) || {}; let saldo = cx.total != null ? r2(cx.total) : r2((cx.contas || []).reduce((s, x) => s + (+x.saldo || 0), 0));
+    const prev = (db.fin || []).filter(l => l && !WX.realizado(l) && !WX.transferencia(l) && (!emp || (l.empresa || 'WindGate') === emp));
+    const dia = n => { const d = new Date(c.hoje + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    const linhas = [], ini = saldo; let minimo = { saldo, data: c.hoje };
+    for (let i = 0; i < dias; i++) {
+      const d = dia(i), doDia = prev.filter(l => (i === 0 ? WX.vencDe(l) <= d : WX.vencDe(l) === d));
+      const ent = r2(doDia.filter(l => WX.ehReceita(l)).reduce((s, l) => s + (+l.valor || 0), 0)), sai = r2(doDia.filter(l => !WX.ehReceita(l)).reduce((s, l) => s + (+l.valor || 0), 0));
+      saldo = r2(saldo + ent - sai);
+      if (saldo < minimo.saldo) minimo = { saldo, data: d };
+      if (ent || sai || i === 0) linhas.push({ data: d, entradas: ent, saidas: sai, saldo, maiores: doDia.sort((x, y) => (+y.valor || 0) - (+x.valor || 0)).slice(0, 4).map(l => `${l.tipo === 'Receita' ? '+' : '−'}${WX.fmtBRL(l.valor)} ${l.op || ''} ${txt(l.desc, 50)}`) });
+    }
+    return { hoje: c.hoje, caixaHoje: ini, composicao: WX.composicaoCaixa ? WX.composicaoCaixa(cx) : '', saldoFinal: saldo, menorSaldo: minimo, dias: linhas,
+      obs: 'Dia 1 inclui os previstos vencidos e não pagos/recebidos. Recebimentos atrasados de cliente podem não entrar na data prevista.' };
+  } };
+A.fin_conciliacao = { leitura: true, def: { description: 'Divergências da conciliação Hub × banco no trimestre (a mesma do Fechamento): movimentos do banco sem lançamento, lançamentos realizados sem movimento no banco, saldos diferentes por conta e mês, e extratos que faltam.', inputSchema: { type: 'object', properties: { trimestre: { type: 'string', description: 'AAAA-T1..T4; vazio = atual' }, empresa: { type: 'string' } } } },
+  fn: (a, db, c) => {
+    const tri = a.trimestre || WX.trimestreDe(c.hoje), f = WX.fechamento(db, tri, a.empresa || '', c.hoje), P = f.pendencias || {};
+    const corta = (xs, n) => (xs || []).slice(0, n || 60);
+    return { trimestre: tri, meses: f.meses, movimentosConciliados: f.completos, totalMovimentos: (f.movimentos || []).length,
+      saldoPorContaEMes: (f.porConta || []).map(pc => ({ conta: `${pc.conta.banco || ''} ${pc.conta.nome || ''}`.trim(), meses: pc.meses.map(m => ({ mes: m.mes, temExtrato: m.temExtrato, saldoBanco: m.saldoFinal, saldoSistema: m.sistema, diferenca: m.dif })) })),
+      noBancoSemLancamento: corta(P.semLancamento), realizadoSemMovimentoNoBanco: corta(P.semBanco), saldoDiferente: corta(P.saldoDiferente), extratosQueFaltam: corta(P.faltaExtrato), transferenciaSemPar: corta(P.transfSemPar), gruposQueNaoFecham: corta(P.grupoDiferente) };
+  } };
 A.fin_contas = { leitura: true, def: { description: 'Contas cadastradas no Financeiro (Santander SF, Itaú JeT, XP câmbio, Caixa/Espécie…) com o id para usar em contaId.', inputSchema: { type: 'object', properties: {} } },
   fn: (a, db) => (WX.contasAtivas(db) || []).map(c => ({ id: c.id, empresa: c.empresa || 'WindGate', banco: c.banco || '', nome: c.nome || '', tipo: c.tipo || 'banco' })) };
 A.fin_procurar_comprovante = { leitura: true, def: { description: 'Antes de lançar um comprovante: procura no Financeiro lançamentos com o mesmo valor (±R$ 0,05) perto da data, previstos e realizados, e qualquer baixa que já use o mesmo ID de transação. Diz se o comprovante já foi lançado (por exemplo pelo Matheus).', inputSchema: { type: 'object', properties: { valor: { type: 'number' }, data: { type: 'string', description: 'AAAA-MM-DD do comprovante' }, idTransacao: { type: 'string' }, dias: { type: 'number', description: 'Janela em dias (padrão 10)' }, tipo: { type: 'string', description: 'Despesa ou Receita (opcional)' } }, required: ['valor'] } },
@@ -374,12 +435,16 @@ const ESQ_COT = { cliente: { type: 'string' }, opNum: { type: 'string', descript
   itens: { type: 'array', items: { type: 'object', properties: { d: { type: 'string', description: 'Descrição' }, ncm: { type: 'string' }, q: { type: 'number', description: 'Quantidade' }, u: { type: 'number', description: 'FOB unitário em US$' }, cbm: { type: 'number' }, peso: { type: 'number' } } } },
   despesas: { type: 'array', items: { type: 'object', properties: { l: { type: 'string' }, v: { type: 'number' } } } }, margemPct: { type: 'number' }, margemBRL: { type: 'number' },
   parcelas: { type: 'array', description: 'Desembolso do cliente (1 a 8): [{ nome, vinculo: sinal|saldo|chegada|entrega, valor }]. Vazio = sugestão do Hub.', items: { type: 'object' } }, sugerirDesembolso: { type: 'boolean' } };
-A.cotacao_criar = { def: { description: 'Cria uma cotação (rascunho) na fórmula do Hub, com itens, NCM (alíquotas do Hub) e margem. enviarParaAprovacao=true manda para o Samir aprovar.', inputSchema: { type: 'object', properties: Object.assign({ enviarParaAprovacao: { type: 'boolean' } }, ESQ_COT), required: ['cliente', 'itens'] } },
+A.cotacao_criar = { def: { description: 'Cria uma cotação (rascunho) na fórmula do Hub, com itens, NCM (alíquotas do Hub) e margem. enviarParaAprovacao=true manda para o Samir aprovar.', inputSchema: { type: 'object', properties: Object.assign({ enviarParaAprovacao: { type: 'boolean' }, negocioId: { type: 'string', description: 'Negócio do CRM que pediu a cotação (liga os dois, sem criar negócio novo)' } }, ESQ_COT), required: ['cliente', 'itens'] } },
   fn: (a, db) => {
     const ed = { fields: Object.assign({}, WX.PADRAO), items: [WX.ITEM_PADRAO()], exps: WX.DEFAULT_EXPS.map(e => Object.assign({}, e)), fotos: [], blocos: WX.propostaBlocosPadrao(), status: 'draft', id: null, criadoPor: POR, aprovadoPor: null, margemModo: 'pct' };
     aplicarEdicao(db, ed, a);
     if (a.enviarParaAprovacao) { const R1 = WX.calcular(ed, { modo: modoDe(ed) }); if (!(R1.custoReal > 0)) return erro('Preencha itens e valores antes de enviar.'); const e1 = WX.desemErros(ed, R1); if (e1.length) return erro('Não dá para enviar: ' + e1[0]); ed.status = 'wait'; }
+    const neg = a.negocioId ? (db.crmOps || []).find(x => x && x._id === a.negocioId) : null;
+    if (a.negocioId && !neg) return erro('Negócio não encontrado.');
+    if (neg && neg.quoteId) return erro(`Este negócio já tem a cotação ${neg.quoteId}: edite-a em vez de criar outra.`);
     const g = gravarCot(db, ed, null, false); if (g.erro) return g;
+    if (neg) { neg.quoteId = ed.id; neg.atividades = (neg.atividades || []).concat([{ _id: novoId(), tipo: 'Nota', texto: `Cotação ${ed.fields.opNum || ed.id} criada pelo Claude (${WX.fmtBRL(g.R.preco)})`, por: POR, em: new Date().toISOString(), auto: true }]); }
     WX.negocioDaCotacao(db, db.quotes[ed.id], { preco: g.R.preco, por: POR });
     if (ed.status === 'wait') avisarSamir(db, ed, g.R.preco);
     return { ok: true, id: ed.id, status: ed.status, resultado: resumoR(g.R), link: BASE() + '/hub/#cotacoes/' + ed.id, _resumo: `Cotação ${ed.fields.opNum || ed.id} ${ed.fields.cliente} ${WX.fmtBRL(g.R.preco)} (${ed.status})` };
@@ -447,6 +512,18 @@ function criarOperacaoDaCotacao(db, ed, R0, hoje) {
   if (db.quotes[ed.id]) WX.negocioDaCotacao(db, db.quotes[ed.id], { preco: R0.preco, por: POR });
   return { criada: !!r.op, op: r.id, lancamentosPrevistos: r.lancamentos.length, contrato: 'Gere o contrato no Hub (Operação → Contrato).' };
 }
+A.cotacao_devolver = { def: { description: 'Devolve uma cotação que aguarda aprovação para rascunho, com o motivo (ajustar margem, preço, itens). Avisa quem criou.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, motivo: { type: 'string' } }, required: ['id', 'motivo'] } },
+  fn: (a, db) => {
+    const ed = edDe(db, a.id); if (!ed) return erro('Cotação não encontrada.'); const m = soUmCliente(ed); if (m) return m;
+    if (ed.status !== 'wait') return erro('Só volta para rascunho a cotação que está aguardando aprovação.');
+    ed.status = 'draft'; ed.devolvida = { em: new Date().toISOString(), por: 'Samir (pelo Claude)', motivo: txt(a.motivo, 300) };
+    const g = gravarCot(db, ed, db.quotes[ed.id], false); if (g.erro) return g;
+    db.quotes[ed.id].devolvida = ed.devolvida;
+    (db.hubRecados || []).filter(r => r && r.quoteId === ed.id && r.para === 'samir').forEach(r => { r.feito = Object.assign({}, r.feito, { samir: new Date().toISOString() }); });
+    const quem = semAc(ed.criadoPor || '').split(/\s+/)[0];
+    if (quem && quem !== 'claude' && quem !== 'samir') { garantir(db, 'hubRecados'); db.hubRecados.push({ _id: novoId(), texto: `Cotação ${ed.fields.opNum || ''} · ${ed.fields.cliente || ''} voltou para ajuste: ${txt(a.motivo, 300)}`, para: quem, prio: 'alta', por: 'Samir (pelo Claude)', em: new Date().toISOString(), feito: {}, quoteId: ed.id }); }
+    return { ok: true, id: ed.id, status: 'draft', _resumo: `Devolveu a cotação ${ed.fields.opNum || ed.id}: ${txt(a.motivo, 80)}` };
+  } };
 A.cotacao_arquivar = { def: { description: 'Arquiva uma cotação: sai da lista, continua guardada (nada é apagado), como no Hub.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
   fn: (a, db) => { const q = (db.qindex || []).find(x => x && x.id === a.id); if (!q) return erro('Cotação não está na lista.'); db.qindex = db.qindex.filter(x => x !== q); return { ok: true, arquivada: a.id, _resumo: `Arquivou a cotação ${q.label || a.id}` }; } };
 A.cotacao_proposta_link = { def: { description: 'Gera o link da proposta comercial para o cliente (página da WindGate com itens, parcelas e condições, sem custo nem margem; o cliente pode imprimir/salvar em PDF). Só para cotação aprovada.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, clienteId: { type: 'string', description: 'Só em cotação com vários clientes' }, dias: { type: 'number', description: 'Validade do link (padrão 30)' } }, required: ['id'] } },
@@ -628,14 +705,7 @@ A.documento_ler = { leitura: true, def: { description: 'Lê um documento do Hub 
     if (tipo.startsWith('image/')) { if (buf.length > 4.5 * 1024 * 1024) return erro('Imagem grande demais para ler aqui (acima de 4,5 MB).'); return { _conteudo: [{ type: 'text', text: JSON.stringify({ nome, link }) }, { type: 'image', data: buf.toString('base64'), mimeType: tipo }] }; }
     if (tipo === 'planilha') { const X = require('xlsx'), wb = X.read(buf, { type: 'buffer' }); return { nome, link, abas: wb.SheetNames.slice(0, 6).map(s => ({ aba: s, csv: X.utils.sheet_to_csv(wb.Sheets[s]).slice(0, 20000) })) }; }
     if (tipo === 'text/plain') return { nome, link, texto: buf.toString('utf8').slice(0, 40000) };
-    if (tipo === 'application/pdf') {
-      if (!process.env.ANTHROPIC_API_KEY) return erro('Leitura de PDF precisa da ANTHROPIC_API_KEY no servidor do Hub.');
-      if (buf.length > 20 * 1024 * 1024) return erro('PDF acima de 20 MB.');
-      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify(require('./ia.service').comPensamento({ model: process.env.WINDGATE_IA_MODELO || 'claude-sonnet-5-5', max_tokens: 8000, messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') } }, { type: 'text', text: 'Transcreva o conteúdo deste documento, fiel, em texto corrido e tabelas em markdown. Não resuma nem comente.' }] }] })) });
-      const j = await r.json().catch(() => ({})); if (!r.ok) return erro('Não consegui ler o PDF: ' + ((j.error && j.error.message) || r.status));
-      return { nome, link, texto: (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n') };
-    }
+    if (tipo === 'application/pdf') { const t = await lerPdf(buf); return t.erro ? t : { nome, link, texto: t.texto }; }
     return erro('Formato que não sei ler aqui. Link: ' + link);
   } };
 
@@ -685,6 +755,25 @@ A.email_responder = { registrar: true, def: { description: 'Responde um e-mail d
   fn: async a => { const x = exigeAprovacao(a); if (x) return x; const r = await require('./webmail.service').responder({ uid: a.uid, pasta: a.pasta, texto: a.texto, todos: !!a.responderTodos, cc: a.cc, anexos: await anexosDe(a.anexos) }); if (r.erro) return r; return Object.assign({ ok: true }, r, { _registrar: true, _resumo: `Respondeu e-mail para ${r.para}: ${txt(r.assunto, 120)}` }); } };
 A.email_encaminhar = { registrar: true, def: { description: 'Encaminha um e-mail do webmail (com os anexos originais) para outra pessoa, com um texto acima. ' + avisoEnvio, inputSchema: { type: 'object', properties: { uid: { type: 'number' }, pasta: { type: 'string' }, para: { type: 'string' }, cc: { type: 'string' }, texto: { type: 'string' }, aprovadoPeloSamir: { type: 'boolean' } }, required: ['uid', 'para', 'aprovadoPeloSamir'] } },
   fn: async a => { const x = exigeAprovacao(a); if (x) return x; const r = await require('./webmail.service').encaminhar({ uid: a.uid, pasta: a.pasta, para: a.para, cc: a.cc, texto: a.texto || '' }); if (r.erro) return r; return Object.assign({ ok: true }, r, { _registrar: true, _resumo: `Encaminhou e-mail para ${a.para}: ${txt(r.assunto, 120)}` }); } };
+
+/* ======================= WhatsApp (só leitura) e relatórios das automações ======================= */
+const WA = () => require('./whatsapp.service');
+A.whatsapp_conversas = { leitura: true, def: { description: 'Conversas recentes do WhatsApp do Samir (contatos e grupos): quem falou por último, há quantas horas, prévia e tipo (cliente do CRM, equipe, fornecedor estrangeiro, grupo de operação, grupo da equipe, outro). Só leitura.', inputSchema: { type: 'object', properties: { horas: { type: 'number', description: 'Janela, padrão 48' }, tipo: { type: 'string', description: 'cliente, equipe, fornecedor, grupo, grupo de operação, outro' }, busca: { type: 'string' }, limite: { type: 'number' } } } },
+  fn: async (a, db) => ({ conversas: await WA().conversas(db, a) }) };
+A.whatsapp_ler = { leitura: true, def: { description: 'Lê as últimas mensagens de uma conversa do WhatsApp do Samir (por nome do contato/grupo ou id), com a lista de anexos. Só leitura.', inputSchema: { type: 'object', properties: { conversa: { type: 'string' }, limite: { type: 'number', description: 'Padrão 40, máximo 150' } }, required: ['conversa'] } },
+  fn: async a => WA().ler(a) };
+A.whatsapp_anexo = { leitura: true, def: { description: 'Abre um anexo de uma mensagem do WhatsApp (comprovante, PI, NF): imagem volta como imagem, PDF vira texto. Use o id da mensagem de whatsapp_ler.', inputSchema: { type: 'object', properties: { conversa: { type: 'string' }, id: { type: 'string' } }, required: ['conversa', 'id'] } },
+  fn: async a => {
+    const r = await WA().anexo(a); if (r.erro) return r;
+    if (/^image\/(jpeg|png|webp|gif)$/.test(r.mime)) { if (r.buffer.length > 4.5 * 1024 * 1024) return erro('Imagem grande demais (acima de 4,5 MB).'); return { _conteudo: [{ type: 'text', text: JSON.stringify({ nome: r.nome, mime: r.mime }) }, { type: 'image', data: r.buffer.toString('base64'), mimeType: r.mime }] }; }
+    if (r.mime === 'application/pdf' || r.buffer.slice(0, 4).toString() === '%PDF') { const t = await lerPdf(r.buffer); return t.erro ? t : { nome: r.nome, texto: t.texto }; }
+    if (/spreadsheet|excel/.test(r.mime) || /\.xlsx?$/i.test(r.nome)) { const X = require('xlsx'), wb = X.read(r.buffer, { type: 'buffer' }); return { nome: r.nome, abas: wb.SheetNames.slice(0, 6).map(s => ({ aba: s, csv: X.utils.sheet_to_csv(wb.Sheets[s]).slice(0, 20000) })) }; }
+    return erro('Anexo de tipo que não sei abrir aqui (' + r.mime + ').');
+  } };
+A.whatsapp_sem_resposta = { leitura: true, def: { description: 'O que está sem resposta no WhatsApp do Samir (última mensagem de outra pessoa), separado em clientes, equipe, fornecedores e grupos. Só leitura.', inputSchema: { type: 'object', properties: { horas: { type: 'number', description: 'Janela, padrão 72' }, minimoHoras: { type: 'number', description: 'Esperando há pelo menos N horas (padrão 1)' }, incluirOutros: { type: 'boolean', description: 'Incluir contatos fora do CRM e da equipe' } } } },
+  fn: async (a, db) => WA().semResposta(db, a) };
+A.relatorios_automacao = { leitura: true, def: { description: 'Últimos relatórios completos das automações do servidor: radar do WhatsApp (7h30 e 17h30), lançamento financeiro, leads e agente dos fornecedores da China, e cotações automáticas.', inputSchema: { type: 'object', properties: { tipo: { type: 'string', description: 'radar, financeiro, leads, china, cotacoes ou vazio para todos' } } } },
+  fn: (a, db) => (db.hubRelatorios || []).filter(r => r && (!a.tipo || r.tipo === a.tipo)).sort((x, y) => String(y.em).localeCompare(String(x.em))).slice(0, 12).map(r => ({ tipo: r.tipo, titulo: r.titulo || '', em: r.em, texto: r.texto })) };
 
 /* ======================= Registro e desfazer ======================= */
 A.acoes_claude = { leitura: true, def: { description: 'O que o Claude fez no Hub pelo conector (mais recentes primeiro): ferramenta, resumo, quando e se dá para desfazer.', inputSchema: { type: 'object', properties: { limite: { type: 'number' } } } },
