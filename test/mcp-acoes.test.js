@@ -21,6 +21,8 @@ fs.writeFileSync(TMP, JSON.stringify({
   hubRecados: [], crm: [{ _id: 'c1', empresa: 'Construtora X', fone: '85 99999-1111' }],
   crmOps: [{ _id: 'n1', clienteId: 'c1', titulo: 'Escoras', fase: 'cotacao', atividades: [] }, { _id: 'n2', clienteId: 'c1', titulo: 'Escoras (repetido)', fase: 'lead', atividades: [] }],
   qindex: [], quotes: {}, checklists: {}, opStatusHist: [], docs: [], fretes: [], hubFornecedores: [],
+  hubExtratos: [{ _id: 'e1', contaId: 'cS', empresa: 'WindGate', mes: '2026-12', saldoInicial: 1000, saldo: 700, transacoes: [{ data: '2026-12-09', valor: -300, memo: 'PIX DESPACHANTE' }] }],
+  hubRelatorios: [{ _id: 'rel-radar-tarde', tipo: 'radar', titulo: 'Radar tarde', em: '2026-12-10T20:40:00Z', texto: 'Responder o Custódio' }],
   hubPainel: { _fiscal: { contas: [{ id: 'cS', empresa: 'WindGate', banco: 'Santander', nome: 'SF', tipo: 'banco' }, { id: 'cX', empresa: 'WindGate', banco: 'XP', nome: 'Câmbio', tipo: 'cambio' }] } },
   hubNotas: [{ _id: 'nf1', numero: '1234', emitente: 'Ágil Aduaneira', valor: 500, data: '2026-12-01' }],
   settings: { schema: 15 }, _removidos: {}
@@ -70,6 +72,19 @@ fs.writeFileSync(TMP, JSON.stringify({
   ok((await call('fin_transferencia', { valor: 5000, data: '2026-12-09', deContaId: 'cS', paraContaId: 'cX', link: 'https://exemplo.com/pix.pdf' })).erro, 'transferência repetida é recusada');
   ok((await call('cambio_registrar', { op: 'OP20', valorME: 1000, valorBRL: 5400, referencia: 'REF1' })).ok && (await call('cambio_registrar', { op: 'OP20', valorME: 1000, valorBRL: 5400, referencia: 'REF1' })).erro, 'câmbio registrado sem duplicar a referência');
 
+  console.log('\nEstorno, extrato, fluxo e conciliação');
+  ok((await call('fin_editar', { id: l1.lancamento._id, liquidadoEm: '2026-12-14' })).ok && banco().fin.find(l => l._id === l1.lancamento._id).liquidadoEm === '2026-12-14', 'data de liquidação corrigida (casar com o extrato)');
+  const ext = await call('fin_extrato', { contaId: 'cS', de: '2026-12-01', ate: '2026-12-31' });
+  ok(ext.movimentosDoBanco.total === 1 && ext.lancamentosDoHub.total >= 1, 'extrato da conta: banco e Hub no período');
+  const fx = await call('fin_fluxo', { dias: 20 });
+  ok(Array.isArray(fx.dias) && fx.dias.length >= 1 && typeof fx.saldoFinal === 'number', 'fluxo projetado dia a dia');
+  ok(!(await call('fin_conciliacao', {})).erro, 'conciliação do trimestre responde');
+  ok(/confirmado/.test((await call('fin_estornar', { id: lr.lancamento._id, motivo: 't' })).erro || ''), 'estorno pede confirmação');
+  const es = await call('fin_estornar', { id: lr.lancamento._id, motivo: 'pago em dobro', confirmado: true });
+  const le = banco().fin.find(l => l._id === lr.lancamento._id);
+  ok(es.ok && le.status === 'Previsto' && !le.liquidadoEm && le.comprovantesEstornados.length === 1, 'realizado volta para previsto e guarda o comprovante');
+  ok((await call('relatorios_automacao', { tipo: 'radar' }))[0].texto === 'Responder o Custódio', 'relatórios das automações para o Claude');
+
   console.log('\nRegistro e desfazer');
   const log = await call('acoes_claude', {});
   ok(log.length >= 4 && log.find(x => x.ferramenta === 'fin_excluir').desfazivel, 'cada ação fica registrada, a mais recente primeiro');
@@ -86,6 +101,10 @@ fs.writeFileSync(TMP, JSON.stringify({
   ok(ap.operacao.criada && b1.ops.some(o => o.id === 'OP300' && o.status === 'contrato') && b1.fin.filter(l => l.op === 'OP300').length === ap.operacao.lancamentosPrevistos, 'operação criada com o previsto no Financeiro');
   const lk = await call('cotacao_proposta_link', { id: ct.id });
   ok(lk.ok && /\/p\/proposta\//.test(lk.link) && (await fetch(base + lk.link.replace(/^https?:\/\/[^/]+/, ''))).status === 200, 'link da proposta abre a página do cliente');
+  const c3 = await call('cotacao_criar', { cliente: 'Construtora X', negocioId: 'n1', itens: [{ d: 'Escora', ncm: '73084000', q: 500, u: 6 }], margemPct: 20 });
+  ok(c3.ok && banco().crmOps.find(n => n._id === 'n1').quoteId === c3.id && !banco().crmOps.some(n => n._id === 'cot-' + c3.id), 'cotação ligada ao negócio do CRM, sem negócio duplicado');
+  const c2 = await call('cotacao_criar', { cliente: 'Hotel Sol', itens: [{ d: 'Cadeira', ncm: '94017100', q: 100, u: 20 }], margemPct: 18, enviarParaAprovacao: true });
+  ok(c2.status === 'wait' && (await call('cotacao_devolver', { id: c2.id, motivo: 'margem baixa' })).ok && banco().quotes[c2.id].status === 'draft', 'cotação devolvida para rascunho com motivo');
   ok((await call('cotacao_arquivar', { id: ct.id })).ok && !banco().qindex.some(q => q.id === ct.id) && banco().quotes[ct.id], 'arquivar tira da lista e guarda a cotação');
 
   console.log('\nCRM');
@@ -111,6 +130,30 @@ fs.writeFileSync(TMP, JSON.stringify({
   ok((await call('documento_enviar', { op: 'OP20', tipo: 'invoice', nome: 'CI OP20.pdf', link: 'https://exemplo.com/ci.pdf' })).ok && (await call('documentos', { op: 'OP20' })).total === 1, 'documento registrado e listado');
   ok((await call('frete_salvar', { campos: { op: 'OP20', empresa: 'Agente X', rota: 'Qingdao → Pecém', usd: 2800 } })).ok && banco().fretes.length === 1, 'frete registrado');
   ok((await call('fornecedor_salvar', { nome: 'Fábrica Y', produtos: 'escoras', cotacao: { preco: 'US$ 6,40 FOB Qingdao', moq: '1000' } })).novo && banco().hubFornecedores[0].cotacoes.length === 1, 'fornecedor e cotação registrados');
+
+  console.log('\nWhatsApp (só leitura)');
+  const wsem = await rpc('tools/call', { name: 'whatsapp_conversas', arguments: {} });
+  ok(wsem.result.isError && /EVOLUTION_KEY/.test(wsem.result.content[0].text), 'sem a chave da Evolution, avisa em vez de quebrar');
+  const agoraS = Math.floor(Date.now() / 1000);
+  const evo = require('http').createServer((req, res) => { let b = ''; req.on('data', d => b += d); req.on('end', () => {
+    res.setHeader('content-type', 'application/json');
+    if (req.headers.apikey !== 'k') { res.statusCode = 401; return res.end('{}'); }
+    if (/findChats/.test(req.url)) return res.end(JSON.stringify([
+      { remoteJid: '5585999991111@s.whatsapp.net', pushName: 'Construtora X', lastMessage: { key: { fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } } },
+      { remoteJid: '8613800000000@s.whatsapp.net', pushName: 'Stella', lastMessage: { key: { fromMe: false }, messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Production done' } } },
+      { remoteJid: '558598888777@s.whatsapp.net', pushName: 'Davi Dias', lastMessage: { key: { fromMe: true }, messageTimestamp: agoraS - 600, message: { conversation: 'ok' } } },
+      { remoteJid: '1203@g.us', name: 'OP20 - Windgate x Lugong', lastMessage: { key: { fromMe: false }, pushName: 'Beira', messageTimestamp: agoraS - 5 * 3600, message: { imageMessage: { caption: 'packing' } } } }]));
+    if (/findMessages/.test(req.url)) return res.end(JSON.stringify({ messages: { records: [{ key: { id: 'M2', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } }, { key: { id: 'M1', fromMe: true }, messageTimestamp: agoraS - 9000, message: { documentMessage: { fileName: 'PI.pdf', mimetype: 'application/pdf' } } }] } }));
+    res.end('{}'); }); }).listen(0);
+  process.env.EVOLUTION_KEY = 'k'; process.env.EVOLUTION_URL = 'http://127.0.0.1:' + evo.address().port;
+  const wc = await call('whatsapp_conversas', { horas: 24 });
+  const tipoDe = n => (wc.conversas.find(c => c.nome === n) || {}).tipo;
+  ok(tipoDe('Construtora X') === 'cliente' && tipoDe('Stella') === 'fornecedor' && tipoDe('Davi Dias') === 'equipe' && tipoDe('OP20 - Windgate x Lugong') === 'grupo de operação', 'conversas classificadas: cliente, fornecedor, equipe, grupo de operação');
+  const sr = await call('whatsapp_sem_resposta', {});
+  ok(sr.porTipo.clientes.length === 1 && sr.porTipo.fornecedores.length === 1 && !sr.porTipo.equipe, 'sem resposta separado por tipo (o que o Samir respondeu fica fora)');
+  const wl = await call('whatsapp_ler', { conversa: 'construtora' });
+  ok(wl.mensagens.length === 2 && wl.mensagens[0].anexo.tipo === 'documento' && wl.mensagens[1].de === 'Lucas', 'lê a conversa pelo nome, em ordem, com os anexos');
+  evo.close(); delete process.env.EVOLUTION_KEY;
 
   console.log('\nE-mail');
   ok(/aprovação do Samir/.test((await call('email_enviar', { para: 'a@b.com', assunto: 'x', texto: 'y' })).erro || ''), 'e-mail não sai sem a aprovação do Samir');
