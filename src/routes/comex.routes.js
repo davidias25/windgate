@@ -246,16 +246,39 @@ module.exports = function registrar(app, ctx) {
     res.json({ success: true });
   });
 
-  /* Servidor MCP (só leitura) */
+  /* Servidor MCP: leitura do Hub e ações simples (tarefa, recado, anotação). */
+  async function atenderMcp(req, res) {
+    await pronto();
+    const msgs = Array.isArray(req.body) ? req.body : [req.body];
+    const out = [];
+    for (const m of msgs) {
+      const r = mcp.tratar(m, db() || {}, W, undefined, 'claude');
+      if (!r) continue;
+      if (r.gravar) { const g = r.gravar; delete r.gravar; try { await gravarParcial(g); } catch (e) { r.result = { content: [{ type: 'text', text: JSON.stringify({ erro: 'Não gravou: ' + e.message }) }], isError: true }; } }
+      out.push(r);
+    }
+    if (!out.length) return res.status(202).end();
+    res.json(Array.isArray(req.body) ? out : out[0]);
+  }
   app.post('/mcp', async (req, res) => {
     const tk = process.env.WINDGATE_MCP_TOKEN, h = String(req.get('authorization') || '');
     const okMcp = (tk && h === 'Bearer ' + tk) || (h.startsWith('Bearer ') && auth.ehChaveServico(h.slice(7)));
     if (!okMcp) return res.status(401).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Não autorizado' } });
-    await pronto();
-    const msgs = Array.isArray(req.body) ? req.body : [req.body];
-    const out = msgs.map(m => mcp.tratar(m, db() || {}, W)).filter(Boolean);
-    if (!out.length) return res.status(202).end();
-    res.json(Array.isArray(req.body) ? out : out[0]);
+    return atenderMcp(req, res);
+  });
+  /* Endereço secreto para o conector personalizado do claude.ai (que não manda cabeçalho de autorização).
+     A chave do endereço é derivada da WINDGATE_DB_SECRET: não há variável nova, e só a diretoria vê o endereço. */
+  app.post('/mcp/c/:chave', async (req, res) => {
+    if (!auth.chaveConectorConfere(req.params.chave)) return res.status(404).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Não encontrado' } });
+    return atenderMcp(req, res);
+  });
+  app.get('/mcp/c/:chave', (req, res) => res.status(405).set('Allow', 'POST').end());
+  app.get('/api/claude/conector', auth.exigirToken, (req, res) => {
+    if (!auth.ehDiretoria(req.usuario.k)) return res.status(403).json({ success: false, message: 'Só a diretoria vê o endereço do conector.' });
+    const chave = auth.chaveConector();
+    if (!chave) return res.status(503).json({ success: false, message: 'WINDGATE_DB_SECRET ausente.' });
+    const base = process.env.WINDGATE_URL_PUBLICA || ('https://' + req.get('host'));
+    res.json({ success: true, url: base + '/mcp/c/' + chave });
   });
   app.get('/mcp', (req, res) => res.status(405).set('Allow', 'POST').end());
 
