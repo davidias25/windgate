@@ -17,6 +17,31 @@
 const crypto = require('crypto');
 
 const HORAS_VALIDADE = 12;
+/* Usuários de automação (padrão: o usuário "claude") ganham sessão de 30 dias
+   no navegador: o Chrome que roda as tarefas agendadas não fica pedindo PIN. */
+const DIAS_SESSAO_LONGA = 30;
+const SESSAO_LONGA = (process.env.WINDGATE_SESSAO_LONGA || 'claude')
+  .split(',').map(s => s.trim()).filter(Boolean);
+const temSessaoLonga = userKey => SESSAO_LONGA.includes(userKey);
+
+/* Chave de serviço do Claude (WINDGATE_CLAUDE_TOKEN, só no Render e no
+   servidor de automação). Quem manda "Authorization: Bearer <chave>" entra
+   como o usuário WINDGATE_CLAUDE_USUARIO (padrão "claude"), sem PIN e sem
+   navegador, com as MESMAS permissões desse usuário no Hub. Chave com menos
+   de 32 caracteres é ignorada, para ninguém ligar isto com uma senha fraca.
+   Para revogar: apagar ou trocar a variável no Render. */
+const USUARIO_SERVICO = process.env.WINDGATE_CLAUDE_USUARIO || 'claude';
+function chaveServico() {
+  const t = process.env.WINDGATE_CLAUDE_TOKEN;
+  return t && t.length >= 32 ? t : null;
+}
+function ehChaveServico(token) {
+  const t = chaveServico();
+  if (!t || !token) return false;
+  const a = crypto.createHash('sha256').update(String(token)).digest();
+  const b = crypto.createHash('sha256').update(t).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 /* Quem enxerga os registros de ponto. Em variável de ambiente para incluir
    alguém sem deploy de código. */
 const DIRETORIA = (process.env.PONTO_DIRETORIA || 'samir')
@@ -40,7 +65,7 @@ function emitirToken(userKey) {
   if (!chave) throw new Error('WINDGATE_DB_SECRET ausente — sem ela não há como assinar sessão.');
   const payload = b64(JSON.stringify({
     k: userKey,
-    exp: Date.now() + HORAS_VALIDADE * 3600 * 1000
+    exp: Date.now() + (temSessaoLonga(userKey) ? DIAS_SESSAO_LONGA * 24 : HORAS_VALIDADE) * 3600 * 1000
   }));
   return payload + '.' + assinar(payload, chave);
 }
@@ -82,6 +107,11 @@ const ehDiretoria = userKey => DIRETORIA.includes(userKey);
 function exigirToken(req, res, next) {
   const h = req.headers.authorization || '';
   const token = h.startsWith('Bearer ') ? h.slice(7) : (req.query && req.query.token);
+  // A chave de serviço só vale no cabeçalho, nunca na URL (URL vai para log).
+  if (h.startsWith('Bearer ') && ehChaveServico(token)) {
+    req.usuario = { k: USUARIO_SERVICO, servico: true };
+    return next();
+  }
   const dados = lerToken(token);
   if (!dados) {
     return res.status(401).json({ success: false, message: 'Sessão expirada ou ausente. Entre de novo.' });
@@ -115,6 +145,7 @@ function exigirTokenSeAtiva(req, res, next) {
 
 module.exports = {
   emitirToken, lerToken, pinConfere, ehDiretoria, authAtiva,
+  ehChaveServico, temSessaoLonga, USUARIO_SERVICO, DIAS_SESSAO_LONGA,
   exigirToken, exigirDiretoria, exigirTokenSeAtiva,
   DIRETORIA, HORAS_VALIDADE
 };
