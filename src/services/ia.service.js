@@ -24,12 +24,18 @@ function blocoImagem(imagem) {
   return { type: 'image', source: { type: 'base64', media_type: m[1].toLowerCase().replace('jpg', 'jpeg'), data: m[3] } };
 }
 
+/* Os modelos 5.5 pensam antes de responder e o pensamento conta no max_tokens: sem folga e sem limite de esforço,
+   a resposta vinha vazia (stop_reason max_tokens). Esforço baixo e 4.000 tokens a mais. WINDGATE_IA_PENSAR=0 desliga. */
+function comPensamento(b) {
+  if (process.env.WINDGATE_IA_PENSAR === '0' || b.thinking) return b;
+  return Object.assign({}, b, { thinking: { type: 'adaptive' }, output_config: Object.assign({ effort: 'low' }, b.output_config), max_tokens: (+b.max_tokens || 1200) + 4000 });
+}
 async function chamar(conteudo, sistema, fetchImpl, extra) {
   const f = fetchImpl || fetch;
   const r = await f('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify(Object.assign({ model: MODELO(), max_tokens: 1200, system: sistema, messages: [{ role: 'user', content: conteudo }] }, extra || {}))
+    body: JSON.stringify(comPensamento(Object.assign({ model: MODELO(), max_tokens: 1200, system: sistema, messages: [{ role: 'user', content: conteudo }] }, extra || {})))
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((j.error && j.error.message) || `IA indisponível (${r.status})`);
@@ -184,4 +190,4 @@ async function lerCotacaoFrete({ base64, mime }, fetchImpl) {
   return { cotacoes: Array.isArray(d && d.cotacoes) ? d.cotacoes.filter(c => c && typeof c === 'object').slice(0, 12) : [], legenda: String((d && d.legenda) || '') };
 }
 
-module.exports = { revisarContrato, ativa, testar, lerPedido, buscarFornecedores, analisarEquipe, conferirDocumentos, lerComprovante, lerCotacaoFrete, extrairJSON, blocoImagem, MODELO };
+module.exports = { comPensamento, revisarContrato, ativa, testar, lerPedido, buscarFornecedores, analisarEquipe, conferirDocumentos, lerComprovante, lerCotacaoFrete, extrairJSON, blocoImagem, MODELO };
