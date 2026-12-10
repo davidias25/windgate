@@ -1,13 +1,14 @@
 /**
  * Hub como servidor MCP (Model Context Protocol).
- * Leitura: operações, pendências, tarefas, recados, CRM, busca.
- * Escrita (como o usuário "claude"): criar/concluir tarefa, recado, anotação
- * no CRM. Dinheiro, lançamento financeiro e envio a cliente NÃO existem aqui.
- * Permite perguntar ao Claude "qual o saldo da OP19?" ou "quais contêineres
- * entram em demurrage esta semana?" com os dados do Hub. Acesso por token
- * (WINDGATE_MCP_TOKEN, no Render). Nada é gravado por aqui.
+ * Leitura: operações, pendências, tarefas, recados, CRM, busca, e-mail.
+ * Escrita (como o usuário "claude"): tarefas, recados e anotações no CRM aqui;
+ * financeiro, cotações, CRM, operações, agenda, documentos, fretes, sourcing e
+ * envio de e-mail em mcp-acoes.service.js, sempre pelas regras das telas e com
+ * registro do que foi feito (desfazível). Acesso: WINDGATE_MCP_TOKEN, a chave de
+ * serviço do Claude ou o endereço secreto do conector.
  */
 const VERSAO = '2025-06-18';
+const ACOES = require('./mcp-acoes.service');
 const FERRAMENTAS = [
   { name: 'operacoes_ativas', description: 'Lista as operações ativas com etapa, cliente, ETA e situação de prazo.', inputSchema: { type: 'object', properties: {} } },
   { name: 'resumo_operacao', description: 'Resumo de uma operação: etapa, contêineres, conta-corrente do cliente e custeio (previsto × projetado).', inputSchema: { type: 'object', properties: { op: { type: 'string', description: 'Código da operação, ex.: OP20' } }, required: ['op'] } },
@@ -28,6 +29,7 @@ const FERRAMENTAS = [
   { name: 'emails_sem_resposta', description: 'E-mails recebidos no webmail do Samir nos últimos N dias que ainda não tiveram resposta enviada (ignora no-reply, newsletters e notificações).', inputSchema: { type: 'object', properties: { dias: { type: 'number' }, limite: { type: 'number' } } } },
   { name: 'anotar_negocio', description: 'Registra uma anotação (atividade) num negócio do CRM.', inputSchema: { type: 'object', properties: { negocioId: { type: 'string' }, texto: { type: 'string' }, tipo: { type: 'string', description: 'Nota, WhatsApp, Ligação, E-mail ou Reunião' } }, required: ['negocioId', 'texto'] } }
 ];
+const TODAS = () => FERRAMENTAS.concat(ACOES.FERRAMENTAS);
 const ASSINC = { emails_recentes: a => require('./webmail.service').listar(a), email_ler: a => require('./webmail.service').ler(a), emails_sem_resposta: a => require('./webmail.service').semResposta(a) };
 const ESCRITA = new Set(['criar_tarefa', 'concluir_tarefa', 'criar_recado', 'marcar_recado_lido', 'anotar_negocio']);
 const DE_LEGADO = { 'Novo contato': 'lead', 'Cotando': 'cotacao', 'Proposta enviada': 'proposta', 'Negociação': 'negociacao', 'Fechado': 'ganho', 'Perdido': 'perdido' };
@@ -117,11 +119,14 @@ function tratar(msg, db, W, hoje, quem) {
   if (msg.method.startsWith('notifications/')) return null;
   if (msg.method === 'initialize') return r({ protocolVersion: VERSAO, capabilities: { tools: {} }, serverInfo: { name: 'windgate-hub', version: '2.0' } });
   if (msg.method === 'ping') return r({});
-  if (msg.method === 'tools/list') return r({ tools: FERRAMENTAS });
-  if (msg.method === 'tools/call') { const p = msg.params || {}; if (!FERRAMENTAS.some(f => f.name === p.name)) return e(-32602, 'Ferramenta desconhecida');
+  if (msg.method === 'tools/list') return r({ tools: TODAS() });
+  if (msg.method === 'tools/call') { const p = msg.params || {};
+    if (ACOES.tem(p.name)) return ACOES.executar(p.name, p.arguments || {}, db, hoje ? { hoje } : {}).then(o => { const res = r({ content: o.conteudo || [{ type: 'text', text: JSON.stringify(o.resposta, null, 1) }], isError: !!(o.resposta && o.resposta.erro) }); if (o.gravar) res.gravar = o.gravar; return res; },
+      x => r({ content: [{ type: 'text', text: JSON.stringify({ erro: x.message }) }], isError: true }));
+    if (!FERRAMENTAS.some(f => f.name === p.name)) return e(-32602, 'Ferramenta desconhecida');
     if (ASSINC[p.name]) return ASSINC[p.name](p.arguments || {}).then(out => r({ content: [{ type: 'text', text: JSON.stringify(out, null, 1) }], isError: !!(out && out.erro) }), e => r({ content: [{ type: 'text', text: JSON.stringify({ erro: e.message }) }], isError: true }));
     if (ESCRITA.has(p.name)) { const w = escrever(p.name, p.arguments || {}, db, quem || 'claude'); const res = r({ content: [{ type: 'text', text: JSON.stringify(w.resposta, null, 1) }], isError: !!(w.resposta && w.resposta.erro) }); if (w.gravar) res.gravar = w.gravar; return res; }
     const out = executar(p.name, p.arguments || {}, db, W, hoje); return r({ content: [{ type: 'text', text: JSON.stringify(out, null, 1) }], isError: !!(out && out.erro) }); }
   return e(-32601, 'Método não suportado');
 }
-module.exports = { tratar, FERRAMENTAS, executar, escrever, pendencias, ESCRITA };
+module.exports = { tratar, FERRAMENTAS, TODAS, executar, escrever, pendencias, ESCRITA };
