@@ -137,13 +137,18 @@ fs.writeFileSync(TMP, JSON.stringify({
   const agoraS = Math.floor(Date.now() / 1000);
   const evo = require('http').createServer((req, res) => { let b = ''; req.on('data', d => b += d); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
-    if (req.headers.apikey !== 'k') { res.statusCode = 401; return res.end('{}'); }
-    if (/findChats/.test(req.url)) return res.end(JSON.stringify([
+    let rota = req.url;
+    if (/^\/webhook\/evo/.test(req.url)) { // modo n8n: chave de serviço do Hub e o caminho no corpo
+      if (req.headers.authorization !== 'Bearer ' + process.env.WINDGATE_CLAUDE_TOKEN) { res.statusCode = 403; return res.end('{}'); }
+      const j = JSON.parse(b || '{}'); if (j.instancia !== 'samir') { res.statusCode = 400; return res.end('{}'); }
+      rota = j.caminho + '/' + j.instancia; evo.viaN8n = (evo.viaN8n || 0) + 1;
+    } else if (req.headers.apikey !== 'k') { res.statusCode = 401; return res.end('{}'); }
+    if (/findChats/.test(rota)) return res.end(JSON.stringify([
       { remoteJid: '5585999991111@s.whatsapp.net', pushName: 'Construtora X', lastMessage: { key: { fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } } },
       { remoteJid: '8613800000000@s.whatsapp.net', pushName: 'Stella', lastMessage: { key: { fromMe: false }, messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Production done' } } },
       { remoteJid: '558598888777@s.whatsapp.net', pushName: 'Davi Dias', lastMessage: { key: { fromMe: true }, messageTimestamp: agoraS - 600, message: { conversation: 'ok' } } },
       { remoteJid: '1203@g.us', name: 'OP20 - Windgate x Lugong', lastMessage: { key: { fromMe: false }, pushName: 'Beira', messageTimestamp: agoraS - 5 * 3600, message: { imageMessage: { caption: 'packing' } } } }]));
-    if (/findMessages/.test(req.url)) return res.end(JSON.stringify({ messages: { records: [{ key: { id: 'M2', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } }, { key: { id: 'M1', fromMe: true }, messageTimestamp: agoraS - 9000, message: { documentMessage: { fileName: 'PI.pdf', mimetype: 'application/pdf' } } }] } }));
+    if (/findMessages/.test(rota)) return res.end(JSON.stringify({ messages: { records: [{ key: { id: 'M2', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } }, { key: { id: 'M1', fromMe: true }, messageTimestamp: agoraS - 9000, message: { documentMessage: { fileName: 'PI.pdf', mimetype: 'application/pdf' } } }] } }));
     res.end('{}'); }); }).listen(0);
   process.env.EVOLUTION_KEY = 'k'; process.env.EVOLUTION_URL = 'http://127.0.0.1:' + evo.address().port;
   const wc = await call('whatsapp_conversas', { horas: 24 });
@@ -153,7 +158,12 @@ fs.writeFileSync(TMP, JSON.stringify({
   ok(sr.porTipo.clientes.length === 1 && sr.porTipo.fornecedores.length === 1 && !sr.porTipo.equipe, 'sem resposta separado por tipo (o que o Samir respondeu fica fora)');
   const wl = await call('whatsapp_ler', { conversa: 'construtora' });
   ok(wl.mensagens.length === 2 && wl.mensagens[0].anexo.tipo === 'documento' && wl.mensagens[1].de === 'Lucas', 'lê a conversa pelo nome, em ordem, com os anexos');
-  evo.close(); delete process.env.EVOLUTION_KEY;
+  delete process.env.EVOLUTION_KEY; const tokAntes = process.env.WINDGATE_CLAUDE_TOKEN;
+  process.env.WINDGATE_CLAUDE_TOKEN = tokAntes || 'tok-servico'; process.env.EVOLUTION_URL = 'http://127.0.0.1:' + evo.address().port + '/webhook/evo';
+  const wn = await call('whatsapp_conversas', { horas: 24 });
+  ok(wn.conversas.length === 4 && evo.viaN8n >= 1, 'pelo n8n: entra com a chave de serviço do Hub, sem EVOLUTION_KEY');
+  if (!tokAntes) delete process.env.WINDGATE_CLAUDE_TOKEN;
+  evo.close(); delete process.env.EVOLUTION_URL;
 
   console.log('\nE-mail');
   ok(/aprovação do Samir/.test((await call('email_enviar', { para: 'a@b.com', assunto: 'x', texto: 'y' })).erro || ''), 'e-mail não sai sem a aprovação do Samir');
