@@ -1,8 +1,10 @@
 /**
- * Webmail do Samir (IMAP), só leitura, para o conector do Claude e para os
- * agentes do servidor: listar, ler e achar e-mails sem resposta.
+ * Webmail do Samir para o conector do Claude e os agentes do servidor:
+ * listar, ler, achar e-mails sem resposta (IMAP) e enviar, responder e
+ * encaminhar (SMTP, com cópia na pasta Enviados).
  * Variáveis no Render: WEBMAIL_USUARIO, WEBMAIL_SENHA e, se preciso,
- * WEBMAIL_HOST (padrão mail.windgate.com.br) e WEBMAIL_PORTA (padrão 993).
+ * WEBMAIL_HOST (padrão mail.windgate.com.br), WEBMAIL_PORTA (padrão 993),
+ * WEBMAIL_SMTP_HOST, WEBMAIL_SMTP_PORTA (padrão 465), WEBMAIL_NOME e WEBMAIL_ASSINATURA.
  */
 const configurado = () => !!(process.env.WEBMAIL_USUARIO && process.env.WEBMAIL_SENHA);
 
@@ -82,4 +84,64 @@ async function semResposta(a) {
     return { dias, pastaEnviados: sentPath || '(não achei a pasta de enviados)', total: pend.length, emails: pend.slice(0, Math.min(+a.limite || 40, 100)).map(resumo) };
   });
 }
-module.exports = { configurado, listar, ler, semResposta };
+
+/* ---------- Envio (SMTP) ---------- */
+const eu = () => String(process.env.WEBMAIL_USUARIO || '').toLowerCase();
+const listaEnd = v => String(v || '').split(/[,;]/).map(x => x.trim()).filter(Boolean);
+const enderecoValido = e => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(String(e).replace(/^.*<([^>]+)>\s*$/, '$1'));
+function transporte() {
+  const porta = +(process.env.WEBMAIL_SMTP_PORTA || 465);
+  return require('nodemailer').createTransport({ host: process.env.WEBMAIL_SMTP_HOST || process.env.WEBMAIL_HOST || 'mail.windgate.com.br', port: porta, secure: porta === 465,
+    auth: { user: process.env.WEBMAIL_USUARIO, pass: process.env.WEBMAIL_SENHA }, connectionTimeout: 30000, greetingTimeout: 30000 });
+}
+const comAssinatura = t => String(t || '') + (process.env.WEBMAIL_ASSINATURA ? '\n\n' + String(process.env.WEBMAIL_ASSINATURA).replace(/\\n/g, '\n') : '');
+/** Envia e guarda a cópia em Enviados. msg: { para, cc, cco, assunto, texto, anexos, inReplyTo, references }. */
+async function despachar(msg) {
+  if (!configurado()) throw new Error('Webmail não configurado: faltam WEBMAIL_USUARIO e WEBMAIL_SENHA no Render.');
+  const para = listaEnd(msg.para), cc = listaEnd(msg.cc), cco = listaEnd(msg.cco);
+  if (!para.length) throw new Error('Informe o destinatário.');
+  const ruins = para.concat(cc, cco).filter(e => !enderecoValido(e)); if (ruins.length) throw new Error('Endereço inválido: ' + ruins.join(', '));
+  const opts = { from: { name: process.env.WEBMAIL_NOME || 'Samir Fernandes | WindGate', address: process.env.WEBMAIL_USUARIO }, to: para, cc: cc.length ? cc : undefined, bcc: cco.length ? cco : undefined,
+    subject: String(msg.assunto || '').slice(0, 300), text: comAssinatura(msg.texto), attachments: msg.anexos || [], date: new Date(),
+    messageId: `<${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 10)}@${String(process.env.WEBMAIL_USUARIO).split('@')[1] || 'windgate.com.br'}>`,
+    inReplyTo: msg.inReplyTo || undefined, references: msg.references || undefined };
+  await transporte().sendMail(opts);
+  let enviadosSalvo = false;
+  try {
+    const MailComposer = require('nodemailer/lib/mail-composer');
+    const raw = await new MailComposer(Object.assign({}, opts, { bcc: undefined })).compile().build();
+    await comCaixa(async cli => { const p = (await pastaEnviados(cli)) || 'INBOX.Sent'; await cli.append(p, raw, ['\\Seen']); });
+    enviadosSalvo = true;
+  } catch (e) { /* o e-mail saiu; só a cópia em Enviados falhou */ }
+  return { para: para.join(', '), cc: cc.join(', '), assunto: opts.subject, messageId: opts.messageId, enviadosSalvo, anexos: (opts.attachments || []).map(a => a.filename) };
+}
+async function enviar(a) { return despachar(a || {}); }
+async function original(uid, pasta) {
+  return comCaixa(async cli => {
+    const lock = await cli.getMailboxLock(pasta || 'INBOX');
+    try { const m = await cli.fetchOne(String(uid), { source: true }, { uid: true }); if (!m) return null; return require('mailparser').simpleParser(m.source); }
+    finally { lock.release(); }
+  });
+}
+const citar = (p, cab) => cab + '\n' + String(p.text || '').slice(0, 8000).split('\n').map(l => '> ' + l).join('\n');
+const dataBR = d => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' }) : '');
+async function responder(a) {
+  a = a || {}; if (!a.uid) return { erro: 'Informe o uid do e-mail.' };
+  const p = await original(a.uid, a.pasta); if (!p) return { erro: 'E-mail não encontrado.' };
+  const de = (p.replyTo || p.from || {}).value || [], outros = a.todos ? [].concat((p.to || {}).value || [], (p.cc || {}).value || []) : [];
+  const para = [...new Set(de.map(x => x.address))].filter(Boolean);
+  const cc = [...new Set(outros.map(x => x.address).filter(x => x && x.toLowerCase() !== eu() && !para.includes(x)).concat(listaEnd(a.cc)))];
+  const assunto = /^\s*(re|res)\s*:/i.test(p.subject || '') ? p.subject : 'Re: ' + (p.subject || '');
+  const refs = [].concat(p.references || [], p.messageId ? [p.messageId] : []);
+  const r = await despachar({ para: para.join(','), cc: cc.join(','), assunto, texto: String(a.texto || '') + '\n\n' + citar(p, `Em ${dataBR(p.date)}, ${(p.from && p.from.text) || ''} escreveu:`), anexos: a.anexos, inReplyTo: p.messageId, references: refs });
+  try { await comCaixa(async cli => { const lock = await cli.getMailboxLock(a.pasta || 'INBOX'); try { await cli.messageFlagsAdd(String(a.uid), ['\\Answered'], { uid: true }); } finally { lock.release(); } }); } catch (e) { /* marca opcional */ }
+  return r;
+}
+async function encaminhar(a) {
+  a = a || {}; if (!a.uid) return { erro: 'Informe o uid do e-mail.' };
+  const p = await original(a.uid, a.pasta); if (!p) return { erro: 'E-mail não encontrado.' };
+  const cab = ['---------- Mensagem encaminhada ----------', 'De: ' + ((p.from && p.from.text) || ''), 'Data: ' + dataBR(p.date), 'Assunto: ' + (p.subject || ''), 'Para: ' + ((p.to && p.to.text) || '')].join('\n');
+  const anexos = (p.attachments || []).map(x => ({ filename: x.filename || 'anexo', content: x.content, contentType: x.contentType }));
+  return despachar({ para: a.para, cc: a.cc, assunto: /^\s*(enc|fwd?)\s*:/i.test(p.subject || '') ? p.subject : 'Enc: ' + (p.subject || ''), texto: String(a.texto || '') + '\n\n' + cab + '\n\n' + String(p.text || '').slice(0, 20000), anexos });
+}
+module.exports = { configurado, listar, ler, semResposta, enviar, responder, encaminhar };
