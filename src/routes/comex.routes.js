@@ -275,7 +275,7 @@ module.exports = function registrar(app, ctx) {
   });
   app.get('/mcp/c/:chave', (req, res) => res.status(405).set('Allow', 'POST').end());
   app.get('/api/claude/conector', auth.exigirToken, (req, res) => {
-    if (!auth.ehDiretoria(req.usuario.k)) return res.status(403).json({ success: false, message: 'Só a diretoria vê o endereço do conector.' });
+    if (!auth.ehDiretoria(req.usuario.k) && !req.usuario.servico) return res.status(403).json({ success: false, message: 'Só a diretoria vê o endereço do conector.' });
     const chave = auth.chaveConector();
     if (!chave) return res.status(503).json({ success: false, message: 'WINDGATE_DB_SECRET ausente.' });
     const base = process.env.WINDGATE_URL_PUBLICA || ('https://' + req.get('host'));
