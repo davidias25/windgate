@@ -286,7 +286,13 @@
       const j = await r.json();
       if (!j.success) { $('#lgErr').textContent = j.message || 'PIN incorreto.'; $('#pin').value = ''; return; }
       H.token = j.token || null;
-      try { sessionStorage.setItem('wg_hub_sessao', JSON.stringify({ token: H.token, k: H.userKey })); } catch (e) {}
+      try {
+        const sess = JSON.stringify({ token: H.token, k: H.userKey });
+        sessionStorage.setItem('wg_hub_sessao', sess);
+        // Usuário de automação (Claude): a sessão sobrevive a fechar a aba e
+        // vale 30 dias, para as tarefas agendadas não pararem no PIN.
+        if (j.sessaoLonga) localStorage.setItem('wg_hub_sessao', sess); else localStorage.removeItem('wg_hub_sessao');
+      } catch (e) {}
       await iniciar();
       if (j.semAuth && H.user && String(H.user.pin) !== String(pin)) { sair('PIN incorreto.'); }
     } catch (e) { $('#lgErr').textContent = 'Não consegui entrar: ' + e.message; }
@@ -314,7 +320,7 @@
   }
 
   function sair(msg) {
-    try { sessionStorage.removeItem('wg_hub_sessao'); } catch (e) {}
+    try { sessionStorage.removeItem('wg_hub_sessao'); localStorage.removeItem('wg_hub_sessao'); } catch (e) {}
     if (H.db && sujo()) { guardarPendente(H.db); msg = (msg ? msg + ' ' : '') + 'Suas alterações não salvas foram guardadas e serão gravadas assim que você entrar.'; }
     clearTimeout(tSalvar); clearTimeout(tRetry); tSalvar = tRetry = null;
     clearInterval(tSync); tSync = null;
@@ -344,7 +350,7 @@
     // Busca global (busca.js): o servidor devolve só o que a pessoa pode ver.
     if (H.ligarBusca) H.ligarBusca();
     try {
-      const s = JSON.parse(sessionStorage.getItem('wg_hub_sessao') || 'null');
+      const s = JSON.parse(sessionStorage.getItem('wg_hub_sessao') || localStorage.getItem('wg_hub_sessao') || 'null');
       if (s && s.k) { H.token = s.token; H.userKey = s.k; await iniciar(); return; }
     } catch (e) { /* sessão velha: volta ao login */ }
     telaLogin();
