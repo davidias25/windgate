@@ -59,6 +59,20 @@ function assinar(payloadB64, chave) {
   return crypto.createHmac('sha256', chave).update(payloadB64).digest('base64url');
 }
 
+/* Chave do endereço do conector do Claude (claude.ai → Conectores). Derivada
+   do segredo do banco: trocar a WINDGATE_DB_SECRET troca o endereço. */
+function chaveConector() {
+  const s = process.env.WINDGATE_DB_SECRET;
+  if (!s) return null;
+  return crypto.createHmac('sha256', s).update('conector-claude-mcp').digest('hex').slice(0, 40);
+}
+function chaveConectorConfere(chave) {
+  const c = chaveConector();
+  if (!c || !chave) return false;
+  const a = crypto.createHash('sha256').update(String(chave)).digest(), b = crypto.createHash('sha256').update(c).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 /** Token de sessão. `k` é a chave do usuário; é dela que tudo depende depois. */
 function emitirToken(userKey) {
   const chave = segredo();
@@ -145,7 +159,7 @@ function exigirTokenSeAtiva(req, res, next) {
 
 module.exports = {
   emitirToken, lerToken, pinConfere, ehDiretoria, authAtiva,
-  ehChaveServico, temSessaoLonga, USUARIO_SERVICO, DIAS_SESSAO_LONGA,
+  ehChaveServico, temSessaoLonga, USUARIO_SERVICO, DIAS_SESSAO_LONGA, chaveConector, chaveConectorConfere,
   exigirToken, exigirDiretoria, exigirTokenSeAtiva,
   DIRETORIA, HORAS_VALIDADE
 };
