@@ -247,6 +247,64 @@ A.fin_anexar = { def: { description: 'Anexa comprovante ou nota fiscal (link ou 
     return { ok: true, link, lancamento: lancResumo(l), _resumo: `Anexou ${a.tipo} em ${l.desc || l._id}` };
   } };
 
+A.fin_contas = { leitura: true, def: { description: 'Contas cadastradas no Financeiro (Santander SF, Itaú JeT, XP câmbio, Caixa/Espécie…) com o id para usar em contaId.', inputSchema: { type: 'object', properties: {} } },
+  fn: (a, db) => (WX.contasAtivas(db) || []).map(c => ({ id: c.id, empresa: c.empresa || 'WindGate', banco: c.banco || '', nome: c.nome || '', tipo: c.tipo || 'banco' })) };
+A.fin_procurar_comprovante = { leitura: true, def: { description: 'Antes de lançar um comprovante: procura no Financeiro lançamentos com o mesmo valor (±R$ 0,05) perto da data, previstos e realizados, e qualquer baixa que já use o mesmo ID de transação. Diz se o comprovante já foi lançado (por exemplo pelo Matheus).', inputSchema: { type: 'object', properties: { valor: { type: 'number' }, data: { type: 'string', description: 'AAAA-MM-DD do comprovante' }, idTransacao: { type: 'string' }, dias: { type: 'number', description: 'Janela em dias (padrão 10)' }, tipo: { type: 'string', description: 'Despesa ou Receita (opcional)' } }, required: ['valor'] } },
+  fn: (a, db, c) => {
+    const v = r2(num(a.valor)), d = ehISO(a.data) ? a.data : c.hoje, jan = Math.min(+a.dias || 10, 60), idt = txt(a.idTransacao, 120).toLowerCase();
+    const perto = x => { const t = WX.realizado(x) ? (x.liquidadoEm || WX.vencDe(x)) : WX.vencDe(x); return Math.abs(WX.diasEntre(String(t).slice(0, 10), d) || 0) <= jan; };
+    const mesmoValor = x => Math.abs((+x.valor || 0) - v) <= 0.05 || (x.comprovantes || []).some(k => Math.abs((+k.valor || 0) - v) <= 0.05);
+    const ls = (db.fin || []).filter(x => x && (!a.tipo || x.tipo === a.tipo) && mesmoValor(x) && perto(x));
+    const porId = idt ? (db.fin || []).filter(x => x && (x.comprovantes || []).some(k => String(k.idTransacao || '').toLowerCase() === idt)) : [];
+    const realizados = ls.filter(x => WX.realizado(x)), previstos = ls.filter(x => !WX.realizado(x));
+    return { jaUsadoPeloId: porId.map(lancResumo), realizadosComMesmoValor: realizados.map(x => Object.assign(lancResumo(x), { por: x.por || '', baixaPor: x.baixaPor || '' })), previstosComMesmoValor: previstos.map(lancResumo),
+      conclusao: porId.length ? 'Este ID de transação já foi usado: NÃO lance de novo.' : realizados.length ? 'Já existe lançamento realizado com o mesmo valor e data próxima: confira se é o mesmo antes de lançar.' : previstos.length ? 'Há previsto com o mesmo valor: dê baixa nele (fin_baixar) em vez de criar outro.' : 'Nada parecido no Hub.' };
+  } };
+A.fin_lancar_realizado = { def: { description: 'Lança um pagamento ou recebimento que JÁ ACONTECEU e não tinha previsto, já com o comprovante (link ou arquivo) e a conta. Use só depois de fin_procurar_comprovante mostrar que não há lançamento nem previsto igual.', inputSchema: { type: 'object', properties: {
+    tipo: { type: 'string', description: 'Despesa ou Receita' }, valor: { type: 'number' }, data: { type: 'string', description: 'AAAA-MM-DD em que o dinheiro saiu/entrou' }, empresa: { type: 'string', description: 'WindGate ou JeT' }, op: { type: 'string' }, categoria: { type: 'string', description: 'vazio, Empréstimo, Estudo impo, Imposto geral ou Imposto importação' },
+    desc: { type: 'string' }, classe: { type: 'string' }, contaId: { type: 'string' }, fixo: { type: 'boolean', description: 'Custo fixo da empresa' }, contraparte: { type: 'object', properties: { nome: { type: 'string' }, documento: { type: 'string' } } },
+    link: { type: 'string', description: 'Link do comprovante' }, arquivo: { type: 'object', properties: { nome: { type: 'string' }, base64: { type: 'string' }, mime: { type: 'string' } } }, idTransacao: { type: 'string' }, obs: { type: 'string' } }, required: ['tipo', 'valor', 'data', 'desc'] } },
+  fn: async (a, db, c) => {
+    if (!ehISO(a.data)) return erro('Data em AAAA-MM-DD.');
+    const link = await linkOuArquivo(a); if (!link) return erro('Sem comprovante não há lançamento realizado: mande o link ou o arquivo.');
+    const r = await A.fin_lancar.fn(Object.assign({}, a, { vencimento: a.data }), db, c); if (r.erro) return r;
+    const l = db.fin.find(x => x && x._id === r.lancamento._id); if (a.fixo) l.fixo = true;
+    const rr = WX.registrarComprovantes(db, l._id, [{ valor: r2(num(a.valor)), data: a.data, link, idTransacao: txt(a.idTransacao, 80), obs: txt(a.obs, 200), valorTotal: r2(num(a.valor)), contaId: a.contaId || '', tipo: 'arquivo' }], { quem: POR });
+    if (rr.erro) return erro(rr.erro);
+    l.contaAutomatica = false;
+    return { ok: true, lancamento: lancResumo(l), _resumo: `${l.tipo} realizada ${WX.fmtBRL(l.valor)} ${l.op} ${a.data}: ${l.desc}` };
+  } };
+A.fin_transferencia = { def: { description: 'Registra transferência entre contas próprias (Santander ↔ XP, SF ↔ JeT, banco → caixa): par de lançamentos "Transferência" realizados (despesa na origem, receita no destino), com o mesmo comprovante. Não é receita nem despesa operacional.', inputSchema: { type: 'object', properties: {
+    valor: { type: 'number' }, data: { type: 'string' }, deContaId: { type: 'string' }, paraContaId: { type: 'string' }, desc: { type: 'string' }, link: { type: 'string' }, arquivo: { type: 'object', properties: { nome: { type: 'string' }, base64: { type: 'string' }, mime: { type: 'string' } } }, idTransacao: { type: 'string' } }, required: ['valor', 'data', 'deContaId', 'paraContaId'] } },
+  fn: async (a, db) => {
+    const v = r2(num(a.valor)); if (!(v > 0) || !ehISO(a.data)) return erro('Valor e data (AAAA-MM-DD).');
+    const contas = WX.contasAtivas(db) || [], de = contas.find(x => x.id === a.deContaId), para = contas.find(x => x.id === a.paraContaId);
+    if (!de || !para || de === para) return erro('Contas de origem e destino inválidas: use fin_contas.');
+    const link = await linkOuArquivo(a); if (!link) return erro('Mande o comprovante (link ou arquivo).');
+    const ja = (db.fin || []).filter(x => x && WX.transferencia(x) && Math.abs((+x.valor || 0) - v) <= 0.05 && String(x.liquidadoEm || '').slice(0, 10) === a.data);
+    if (ja.length) return erro('Já existe transferência com esse valor nessa data: ' + ja.map(x => x._id).join(', '));
+    garantir(db, 'fin');
+    const tid = novoId(), agora = new Date().toISOString(), nome = x => `${x.banco || ''} ${x.nome || ''}`.trim();
+    const base = { por: POR, fixo: false, nf: '', criadoEm: agora, valor: v, vencimento: a.data, data: a.data, op: '', categoria: 'Transferência', transf: true, transfId: tid, status: 'Realizado', comp: link, liquidadoEm: a.data, valorPago: v, valorPrevisto: null, diferencaBaixa: null, contaAutomatica: false, semNota: { motivo: 'transferencia', obs: '' },
+      comprovantes: [{ id: novoId(), valor: v, data: a.data, link, idTransacao: txt(a.idTransacao, 80), tipo: 'arquivo', valorTotal: v, em: agora, por: POR }], descCliente: '', subCliente: '', liberaCliente: '', alteracoes: [{ em: agora, por: POR, acao: 'transferência entre contas' }] };
+    const desc = txt(a.desc, 200) || `Transferência ${nome(de)} → ${nome(para)}`;
+    const s = Object.assign({ _id: novoId(), tipo: 'Despesa', empresa: de.empresa || 'WindGate', contaId: de.id, desc }, base);
+    const e = Object.assign({ _id: novoId(), tipo: 'Receita', empresa: para.empresa || 'WindGate', contaId: para.id, desc }, base, { comprovantes: base.comprovantes.map(k => Object.assign({}, k, { id: novoId() })) });
+    db.fin.unshift(s, e);
+    return { ok: true, saida: lancResumo(s), entrada: lancResumo(e), _resumo: `Transferência ${WX.fmtBRL(v)} ${nome(de)} → ${nome(para)} ${a.data}` };
+  } };
+A.cambio_registrar = { def: { description: 'Registra um câmbio fechado/liquidado na aba Câmbio (operação, US$, taxa, R$, fornecedor, banco). O pagamento à fábrica continua no Financeiro (fin_baixar/fin_lancar_realizado).', inputSchema: { type: 'object', properties: { op: { type: 'string' }, empresa: { type: 'string' }, status: { type: 'string', description: 'liquidado, fechado ou cancelado' }, valorME: { type: 'number', description: 'US$' }, taxa: { type: 'number' }, valorBRL: { type: 'number' }, dataFechamento: { type: 'string' }, liquidacao: { type: 'string' }, banco: { type: 'string', description: 'XP/Duna, Nicolau…' }, fornecedor: { type: 'string' }, referencia: { type: 'string', description: 'Nº do câmbio / Transaction Reference do SWIFT' } }, required: ['op', 'valorME', 'valorBRL'] } },
+  fn: (a, db) => {
+    if (!opDe(db, a.op)) return erro('Operação não encontrada.');
+    garantir(db, 'hubCambio');
+    const ref = txt(a.referencia, 80);
+    if (ref && db.hubCambio.some(x => x && x.referencia === ref)) return erro('Câmbio com essa referência já registrado.');
+    const x = { _id: novoId(), por: POR, em: new Date().toISOString(), op: String(a.op).toUpperCase(), empresa: a.empresa || 'WindGate', status: ['liquidado', 'fechado', 'cancelado'].includes(a.status) ? a.status : 'liquidado', moeda: 'USD', valorME: num(a.valorME), taxa: num(a.taxa) || r2(num(a.valorBRL) / (num(a.valorME) || 1) * 10000) / 10000, dataFechamento: ehISO(a.dataFechamento) ? a.dataFechamento : '', liquidacao: ehISO(a.liquidacao) ? a.liquidacao : '', banco: txt(a.banco, 60), fornecedor: txt(a.fornecedor, 120), valorBRL: r2(num(a.valorBRL)), referencia: ref };
+    db.hubCambio.unshift(x);
+    return { ok: true, cambio: x, _resumo: `Câmbio ${x.op} US$ ${x.valorME} = ${WX.fmtBRL(x.valorBRL)}` };
+  } };
+A.arquivo_subir = { leitura: true, def: { description: 'Sobe um arquivo (base64) para o Storage do Hub e devolve o link, sem anexar a nada.', inputSchema: { type: 'object', properties: { nome: { type: 'string' }, base64: { type: 'string' }, mime: { type: 'string' } }, required: ['nome', 'base64'] } },
+  fn: async a => { const link = await guardarArquivo(a); return link ? { ok: true, link } : erro('Arquivo vazio.'); } };
 A.saldos_bancarios = { leitura: true, def: { description: 'Caixa de hoje por conta bancária: saldo do último extrato + lançamentos realizados depois dele (a mesma conta do Financeiro e da Torre). Mostra a data do extrato de cada conta.', inputSchema: { type: 'object', properties: { empresa: { type: 'string', description: 'WindGate, JeT ou vazio para as duas' } } } },
   fn: (a, db, c) => { const cx = WX.caixaHoje(db, a.empresa || '', c.hoje) || {};
     return { hoje: c.hoje, total: cx.total != null ? cx.total : (cx.contas || []).reduce((s, x) => s + (+x.saldo || 0), 0), composicao: WX.composicaoCaixa ? WX.composicaoCaixa(cx) : '',
