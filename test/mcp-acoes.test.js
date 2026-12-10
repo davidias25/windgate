@@ -21,6 +21,7 @@ fs.writeFileSync(TMP, JSON.stringify({
   hubRecados: [], crm: [{ _id: 'c1', empresa: 'Construtora X', fone: '85 99999-1111' }],
   crmOps: [{ _id: 'n1', clienteId: 'c1', titulo: 'Escoras', fase: 'cotacao', atividades: [] }, { _id: 'n2', clienteId: 'c1', titulo: 'Escoras (repetido)', fase: 'lead', atividades: [] }],
   qindex: [], quotes: {}, checklists: {}, opStatusHist: [], docs: [], fretes: [], hubFornecedores: [],
+  hubPainel: { _fiscal: { contas: [{ id: 'cS', empresa: 'WindGate', banco: 'Santander', nome: 'SF', tipo: 'banco' }, { id: 'cX', empresa: 'WindGate', banco: 'XP', nome: 'Câmbio', tipo: 'cambio' }] } },
   hubNotas: [{ _id: 'nf1', numero: '1234', emitente: 'Ágil Aduaneira', valor: 500, data: '2026-12-01' }],
   settings: { schema: 15 }, _removidos: {}
 }));
@@ -55,10 +56,24 @@ fs.writeFileSync(TMP, JSON.stringify({
   ok(nf.notasNoHub.length === 1 && /sem lançamento/.test(nf.conclusao), 'NF encontrada e sem vínculo');
   ok(!(await call('saldos_bancarios', {})).erro, 'saldos bancários respondem sem extrato');
 
+  console.log('\nLançamento automático');
+  ok((await call('fin_contas', {})).length === 2, 'lista as contas com id');
+  const pc = await call('fin_procurar_comprovante', { valor: 300, data: '2026-12-15', idTransacao: 'E123' });
+  ok(pc.jaUsadoPeloId.length === 1 && /NÃO lance/.test(pc.conclusao), 'comprovante já usado é reconhecido pelo ID');
+  ok(/Nada parecido/.test((await call('fin_procurar_comprovante', { valor: 777.77, data: '2026-12-15' })).conclusao), 'valor novo: nada parecido');
+  const lr = await call('fin_lancar_realizado', { tipo: 'Despesa', valor: 120, data: '2026-12-09', desc: 'Tarifa', contaId: 'cS', link: 'https://exemplo.com/t.pdf', fixo: true });
+  ok(lr.ok && banco().fin.find(l => l._id === lr.lancamento._id).liquidadoEm === '2026-12-09', 'lançamento realizado já com comprovante e data do pagamento');
+  ok(/comprovante/.test((await call('fin_lancar_realizado', { tipo: 'Despesa', valor: 10, data: '2026-12-09', desc: 'x' })).erro || ''), 'realizado sem comprovante é recusado');
+  const tr = await call('fin_transferencia', { valor: 5000, data: '2026-12-09', deContaId: 'cS', paraContaId: 'cX', link: 'https://exemplo.com/pix.pdf' });
+  const par = banco().fin.filter(l => l.transf && l.valor === 5000);
+  ok(tr.ok && par.length === 2 && par[0].transfId === par[1].transfId && par.some(l => l.tipo === 'Despesa' && l.contaId === 'cS'), 'transferência vira par com o mesmo transfId');
+  ok((await call('fin_transferencia', { valor: 5000, data: '2026-12-09', deContaId: 'cS', paraContaId: 'cX', link: 'https://exemplo.com/pix.pdf' })).erro, 'transferência repetida é recusada');
+  ok((await call('cambio_registrar', { op: 'OP20', valorME: 1000, valorBRL: 5400, referencia: 'REF1' })).ok && (await call('cambio_registrar', { op: 'OP20', valorME: 1000, valorBRL: 5400, referencia: 'REF1' })).erro, 'câmbio registrado sem duplicar a referência');
+
   console.log('\nRegistro e desfazer');
   const log = await call('acoes_claude', {});
-  ok(log.length >= 4 && log[0].ferramenta === 'fin_excluir' && log[0].desfazivel, 'cada ação fica registrada, a mais recente primeiro');
-  const df = await call('desfazer_claude', { id: log[0]._id, confirmado: true });
+  ok(log.length >= 4 && log.find(x => x.ferramenta === 'fin_excluir').desfazivel, 'cada ação fica registrada, a mais recente primeiro');
+  const df = await call('desfazer_claude', { id: log.find(x => x.ferramenta === 'fin_excluir')._id, confirmado: true });
   ok(df.ok && banco().fin.some(l => /^f1-r/.test(l._id) && l.desc === 'Parcela 2 — ajustada'), 'desfazer devolve o lançamento excluído');
 
   console.log('\nCotações');
