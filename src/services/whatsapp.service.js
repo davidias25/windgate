@@ -1,20 +1,26 @@
 /**
  * WhatsApp do Samir (Evolution API, no servidor de automação), só leitura, para o conector do Claude:
  * conversas recentes, mensagens de uma conversa, anexos e o que está sem resposta.
- * Variáveis no Render: EVOLUTION_KEY (obrigatória), EVOLUTION_URL (padrão o servidor da MustHost)
- * e EVOLUTION_INSTANCIA (padrão "samir"). Enviar mensagem NÃO existe aqui.
+ * Dois jeitos de ligar (variáveis no Render):
+ *  - pelo n8n (recomendado): EVOLUTION_URL = endereço do webhook "evo" do n8n (…/webhook/evo). O Hub entra
+ *    com a própria chave de serviço (WINDGATE_CLAUDE_TOKEN) e o n8n usa a credencial do Evolution que já tem;
+ *  - direto no Evolution: EVOLUTION_KEY (+ EVOLUTION_URL, padrão o servidor da MustHost).
+ * EVOLUTION_INSTANCIA (padrão "samir"). Enviar mensagem NÃO existe aqui (e o webhook do n8n só aceita leitura).
  */
 const URL_PADRAO = 'https://whatsapp.187-108-193-146.sslip.io';
 const base = () => String(process.env.EVOLUTION_URL || URL_PADRAO).replace(/\/+$/, '');
 const inst = () => process.env.EVOLUTION_INSTANCIA || 'samir';
-const configurado = () => !!process.env.EVOLUTION_KEY;
+const viaN8n = () => /\/webhook(-test)?\//.test(base());
+const configurado = () => viaN8n() ? !!process.env.WINDGATE_CLAUDE_TOKEN : !!process.env.EVOLUTION_KEY;
 const H = 3600 * 1000;
 
 async function api(caminho, corpo, ms) {
-  if (!configurado()) throw new Error('WhatsApp não configurado: falta EVOLUTION_KEY no Render.');
+  if (!configurado()) throw new Error(viaN8n() ? 'WhatsApp não configurado: falta WINDGATE_CLAUDE_TOKEN no Render.' : 'WhatsApp não configurado: falta EVOLUTION_KEY no Render.');
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 120000);
   try {
-    const r = await fetch(`${base()}${caminho}/${inst()}`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: process.env.EVOLUTION_KEY }, body: JSON.stringify(corpo || {}), signal: ctl.signal });
+    const r = viaN8n()
+      ? await fetch(base(), { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.WINDGATE_CLAUDE_TOKEN }, body: JSON.stringify({ caminho, instancia: inst(), corpo: corpo || {} }), signal: ctl.signal })
+      : await fetch(`${base()}${caminho}/${inst()}`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: process.env.EVOLUTION_KEY }, body: JSON.stringify(corpo || {}), signal: ctl.signal });
     const j = await r.json().catch(() => null);
     if (!r.ok) throw new Error(`WhatsApp respondeu ${r.status}${j && j.message ? ': ' + JSON.stringify(j.message).slice(0, 200) : ''}`);
     return j;
