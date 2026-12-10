@@ -574,7 +574,7 @@ A.documento_ler = { leitura: true, def: { description: 'Lê um documento do Hub 
       if (!process.env.ANTHROPIC_API_KEY) return erro('Leitura de PDF precisa da ANTHROPIC_API_KEY no servidor do Hub.');
       if (buf.length > 20 * 1024 * 1024) return erro('PDF acima de 20 MB.');
       const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: process.env.WINDGATE_IA_MODELO || 'claude-sonnet-5-5', max_tokens: 8000, messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') } }, { type: 'text', text: 'Transcreva o conteúdo deste documento, fiel, em texto corrido e tabelas em markdown. Não resuma nem comente.' }] }] }) });
+        body: JSON.stringify(require('./ia.service').comPensamento({ model: process.env.WINDGATE_IA_MODELO || 'claude-sonnet-5-5', max_tokens: 8000, messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') } }, { type: 'text', text: 'Transcreva o conteúdo deste documento, fiel, em texto corrido e tabelas em markdown. Não resuma nem comente.' }] }] })) });
       const j = await r.json().catch(() => ({})); if (!r.ok) return erro('Não consegui ler o PDF: ' + ((j.error && j.error.message) || r.status));
       return { nome, link, texto: (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n') };
     }
