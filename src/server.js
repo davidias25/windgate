@@ -1063,6 +1063,7 @@ app.get('/api/integracoes', auth.exigirTokenSeAtiva, async (req, res) => {
     trackingWebhook: { ok: tem('SHIPSGO_WEBHOOK_TOKEN'), detalhe: 'ShipsGo avisa o sistema a cada evento (ETA, descarga)' },
     ptax: { ok: true, detalhe: 'dólar PTAX do Banco Central (público, sem chave)' },
     mcp: { ok: tem('WINDGATE_MCP_TOKEN') || tem('WINDGATE_CLAUDE_TOKEN'), detalhe: 'Claude consulta o Hub (só leitura) em /mcp' },
+    webmail: { ok: tem('WEBMAIL_USUARIO') && tem('WEBMAIL_SENHA'), detalhe: 'Webmail do Samir para o conector do Claude e os agentes (só leitura)' },
     claude: { ok: tem('WINDGATE_CLAUDE_TOKEN'), detalhe: 'Chave de serviço do Claude: automações entram no Hub como o usuário Claude, sem PIN' },
     boletos: { ok: tem('ASAAS_API_KEY'), detalhe: 'Asaas: boleto e Pix' }
   } });
