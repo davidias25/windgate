@@ -18,7 +18,7 @@ fs.writeFileSync(TMP, JSON.stringify({
   ops: [{ _id: 'o1', id: 'OP20', status: 'producao', cliente: 'Construtora X', nome: 'Escoras' }],
   fin: [{ _id: 'f1', tipo: 'Receita', valor: 1000, vencimento: '2026-12-20', data: '2026-12-20', op: 'OP20', empresa: 'WindGate', status: 'Previsto', desc: 'Parcela 2 — Construtora X' }],
   agendaTasks: [{ _id: 'a1', id: 't_1', t: 'Ligar para a fábrica', resp: 'Samir', prazo: '2026-01-01', prio: 'Alta', status: 'feita' }],
-  hubRecados: [], crm: [{ _id: 'c1', empresa: 'Construtora X', fone: '85 99999-1111' }],
+  hubRecados: [], crm: [{ _id: 'c1', empresa: 'Construtora X', nome: 'Lucas Andrade', fone: '85 99999-1111' }],
   crmOps: [{ _id: 'n1', clienteId: 'c1', titulo: 'Escoras', fase: 'cotacao', atividades: [] }, { _id: 'n2', clienteId: 'c1', titulo: 'Escoras (repetido)', fase: 'lead', atividades: [] }],
   qindex: [], quotes: {}, checklists: {}, opStatusHist: [], docs: [], fretes: [], hubFornecedores: [],
   hubExtratos: [{ _id: 'e1', contaId: 'cS', empresa: 'WindGate', mes: '2026-12', saldoInicial: 1000, saldo: 700, transacoes: [{ data: '2026-12-09', valor: -300, memo: 'PIX DESPACHANTE' }] }],
@@ -147,6 +147,9 @@ fs.writeFileSync(TMP, JSON.stringify({
       { remoteJid: '5585999991111@s.whatsapp.net', pushName: 'Construtora X', lastMessage: { key: { fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } } },
       { remoteJid: '8613800000000@s.whatsapp.net', pushName: 'Stella', lastMessage: { key: { fromMe: false }, messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Production done' } } },
       { remoteJid: '558598888777@s.whatsapp.net', pushName: 'Davi Dias', lastMessage: { key: { fromMe: true }, messageTimestamp: agoraS - 600, message: { conversation: 'ok' } } },
+      { remoteJid: '9001@lid', pushName: 'Lucas Andrade', lastMessage: { key: { fromMe: false }, messageTimestamp: agoraS - 4 * 3600, message: { conversation: 'E o contrato?' } } },
+      { remoteJid: '9002@g.us', name: 'Família', lastMessage: { key: { fromMe: false }, pushName: 'Tia', messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Bom dia' } } },
+      { remoteJid: '9003@g.us', name: 'Villa Odara - Financeiro', lastMessage: { key: { fromMe: false }, pushName: 'Renata', messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Conserto portas' } } },
       { remoteJid: '1203@g.us', name: 'OP20 - Windgate x Lugong', lastMessage: { key: { fromMe: false }, pushName: 'Beira', messageTimestamp: agoraS - 5 * 3600, message: { imageMessage: { caption: 'packing' } } } }]));
     if (/findMessages/.test(rota)) return res.end(JSON.stringify({ messages: { records: [{ key: { id: 'M2', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } }, { key: { id: 'M1', fromMe: true }, messageTimestamp: agoraS - 9000, message: { documentMessage: { fileName: 'PI.pdf', mimetype: 'application/pdf' } } }] } }));
     res.end('{}'); }); }).listen(0);
@@ -155,13 +158,14 @@ fs.writeFileSync(TMP, JSON.stringify({
   const tipoDe = n => (wc.conversas.find(c => c.nome === n) || {}).tipo;
   ok(tipoDe('Construtora X') === 'cliente' && tipoDe('Stella') === 'fornecedor' && tipoDe('Davi Dias') === 'equipe' && tipoDe('OP20 - Windgate x Lugong') === 'grupo de operação', 'conversas classificadas: cliente, fornecedor, equipe, grupo de operação');
   const sr = await call('whatsapp_sem_resposta', {});
-  ok(sr.porTipo.clientes.length === 1 && sr.porTipo.fornecedores.length === 1 && !sr.porTipo.equipe, 'sem resposta separado por tipo (o que o Samir respondeu fica fora)');
+  ok(sr.porTipo.clientes.length === 2 && sr.porTipo.fornecedores.length === 1 && !sr.porTipo.equipe && !sr.porTipo['outros grupos'], 'sem resposta separado por tipo (o que o Samir respondeu e os grupos pessoais ficam fora)');
+  ok(tipoDe('Lucas Andrade') === 'cliente' && tipoDe('Villa Odara - Financeiro') === 'grupo' && tipoDe('Família') === 'grupo', 'contato @lid reconhecido pelo nome do CRM; grupo da Villa não é da equipe');
   const wl = await call('whatsapp_ler', { conversa: 'construtora' });
   ok(wl.mensagens.length === 2 && wl.mensagens[0].anexo.tipo === 'documento' && wl.mensagens[1].de === 'Lucas', 'lê a conversa pelo nome, em ordem, com os anexos');
   delete process.env.EVOLUTION_KEY; const tokAntes = process.env.WINDGATE_CLAUDE_TOKEN;
   process.env.WINDGATE_CLAUDE_TOKEN = tokAntes || 'tok-servico'; process.env.EVOLUTION_URL = 'http://127.0.0.1:' + evo.address().port + '/webhook/evo';
   const wn = await call('whatsapp_conversas', { horas: 24 });
-  ok(wn.conversas.length === 4 && evo.viaN8n >= 1, 'pelo n8n: entra com a chave de serviço do Hub, sem EVOLUTION_KEY');
+  ok(wn.conversas.length === 7 && evo.viaN8n >= 1, 'pelo n8n: entra com a chave de serviço do Hub, sem EVOLUTION_KEY');
   if (!tokAntes) delete process.env.WINDGATE_CLAUDE_TOKEN;
   evo.close(); delete process.env.EVOLUTION_URL;
 
