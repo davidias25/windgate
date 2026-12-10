@@ -50,6 +50,11 @@ fs.writeFileSync(TMP, JSON.stringify({
   ok(p.leadsParadosHa3Dias.length === 1 && p.leadsParadosHa3Dias[0].cliente === 'André', 'pendências: lead parado com nome do cliente');
   ok((await call('crm_negocios', {})).length === 1, 'CRM: negócios abertos');
 
+  console.log('\nWebmail');
+  ok(lista.includes('emails_sem_resposta') && lista.includes('email_ler'), 'ferramentas do webmail listadas');
+  const wm = await rpc('/mcp/c/' + chave, 'tools/call', { name: 'emails_recentes', arguments: {} });
+  ok(wm.j.result.isError && /não configurado/.test(wm.j.result.content[0].text), 'sem senha no Render, o webmail avisa em vez de quebrar');
+
   console.log('\nEscrita');
   const nt = await call('criar_tarefa', { t: 'Cobrar a Stella', resp: 'Davi', prazo: hoje, prio: 'Alta' });
   const db1 = JSON.parse(fs.readFileSync(TMP, 'utf8'));
