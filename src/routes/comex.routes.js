@@ -252,7 +252,8 @@ module.exports = function registrar(app, ctx) {
     const msgs = Array.isArray(req.body) ? req.body : [req.body];
     const out = [];
     for (const m of msgs) {
-      const r = mcp.tratar(m, db() || {}, W, undefined, 'claude');
+      let r = mcp.tratar(m, db() || {}, W, undefined, 'claude');
+      if (r && typeof r.then === 'function') r = await r;
       if (!r) continue;
       if (r.gravar) { const g = r.gravar; delete r.gravar; try { await gravarParcial(g); } catch (e) { r.result = { content: [{ type: 'text', text: JSON.stringify({ erro: 'Não gravou: ' + e.message }) }], isError: true }; } }
       out.push(r);
