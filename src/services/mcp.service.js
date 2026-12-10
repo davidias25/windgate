@@ -23,8 +23,12 @@ const FERRAMENTAS = [
   { name: 'concluir_tarefa', description: 'Marca uma tarefa da Agenda como feita (use o _id ou o id devolvido por "tarefas").', inputSchema: { type: 'object', properties: { id: { type: 'string' }, nota: { type: 'string' } }, required: ['id'] } },
   { name: 'criar_recado', description: 'Cria um recado na Torre de uma pessoa.', inputSchema: { type: 'object', properties: { texto: { type: 'string' }, para: { type: 'string', description: 'samir, davi, ivina, matheus' }, prio: { type: 'string', description: 'alta ou normal' } }, required: ['texto', 'para'] } },
   { name: 'marcar_recado_lido', description: 'Marca um recado como resolvido/lido para uma pessoa.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, usuario: { type: 'string' } }, required: ['id', 'usuario'] } },
+  { name: 'emails_recentes', description: 'E-mails do webmail do Samir (samir@windgate.com.br): lista os recentes da caixa de entrada ou dos enviados, com busca por remetente/assunto.', inputSchema: { type: 'object', properties: { dias: { type: 'number', description: 'Quantos dias para trás (padrão 7, máx. 90)' }, pasta: { type: 'string', description: 'INBOX (padrão) ou enviados' }, busca: { type: 'string' }, limite: { type: 'number' } } } },
+  { name: 'email_ler', description: 'Lê o conteúdo completo de um e-mail do webmail do Samir (use o uid de emails_recentes ou emails_sem_resposta).', inputSchema: { type: 'object', properties: { uid: { type: 'number' }, pasta: { type: 'string', description: 'INBOX (padrão) ou o caminho da pasta devolvido na lista' } }, required: ['uid'] } },
+  { name: 'emails_sem_resposta', description: 'E-mails recebidos no webmail do Samir nos últimos N dias que ainda não tiveram resposta enviada (ignora no-reply, newsletters e notificações).', inputSchema: { type: 'object', properties: { dias: { type: 'number' }, limite: { type: 'number' } } } },
   { name: 'anotar_negocio', description: 'Registra uma anotação (atividade) num negócio do CRM.', inputSchema: { type: 'object', properties: { negocioId: { type: 'string' }, texto: { type: 'string' }, tipo: { type: 'string', description: 'Nota, WhatsApp, Ligação, E-mail ou Reunião' } }, required: ['negocioId', 'texto'] } }
 ];
+const ASSINC = { emails_recentes: a => require('./webmail.service').listar(a), email_ler: a => require('./webmail.service').ler(a), emails_sem_resposta: a => require('./webmail.service').semResposta(a) };
 const ESCRITA = new Set(['criar_tarefa', 'concluir_tarefa', 'criar_recado', 'marcar_recado_lido', 'anotar_negocio']);
 const DE_LEGADO = { 'Novo contato': 'lead', 'Cotando': 'cotacao', 'Proposta enviada': 'proposta', 'Negociação': 'negociacao', 'Fechado': 'ganho', 'Perdido': 'perdido' };
 const ABERTAS = ['lead', 'qualificacao', 'cotacao', 'proposta', 'negociacao'];
@@ -115,6 +119,7 @@ function tratar(msg, db, W, hoje, quem) {
   if (msg.method === 'ping') return r({});
   if (msg.method === 'tools/list') return r({ tools: FERRAMENTAS });
   if (msg.method === 'tools/call') { const p = msg.params || {}; if (!FERRAMENTAS.some(f => f.name === p.name)) return e(-32602, 'Ferramenta desconhecida');
+    if (ASSINC[p.name]) return ASSINC[p.name](p.arguments || {}).then(out => r({ content: [{ type: 'text', text: JSON.stringify(out, null, 1) }], isError: !!(out && out.erro) }), e => r({ content: [{ type: 'text', text: JSON.stringify({ erro: e.message }) }], isError: true }));
     if (ESCRITA.has(p.name)) { const w = escrever(p.name, p.arguments || {}, db, quem || 'claude'); const res = r({ content: [{ type: 'text', text: JSON.stringify(w.resposta, null, 1) }], isError: !!(w.resposta && w.resposta.erro) }); if (w.gravar) res.gravar = w.gravar; return res; }
     const out = executar(p.name, p.arguments || {}, db, W, hoje); return r({ content: [{ type: 'text', text: JSON.stringify(out, null, 1) }], isError: !!(out && out.erro) }); }
   return e(-32601, 'Método não suportado');
