@@ -157,6 +157,11 @@ fs.writeFileSync(TMP, JSON.stringify({
   const wc = await call('whatsapp_conversas', { horas: 24 });
   const tipoDe = n => (wc.conversas.find(c => c.nome === n) || {}).tipo;
   ok(tipoDe('Construtora X') === 'cliente' && tipoDe('Stella') === 'fornecedor' && tipoDe('Davi Dias') === 'equipe' && tipoDe('OP20 - Windgate x Lugong') === 'grupo de operação', 'conversas classificadas: cliente, fornecedor, equipe, grupo de operação');
+  const WAs = require('../src/services/whatsapp.service'), meioDia = Date.parse('2026-12-11T15:00:00Z'); // 12h em Fortaleza
+  const chatsDe = horasRec => [{ remoteJid: 'a@s.whatsapp.net', lastMessage: { key: { fromMe: false }, messageTimestamp: Math.floor((meioDia - horasRec * 3600000) / 1000) } }, { remoteJid: 'b@s.whatsapp.net', lastMessage: { key: { fromMe: true }, messageTimestamp: Math.floor((meioDia - 600000) / 1000) } }];
+  ok(WAs.saudeDe(chatsDe(0.5), meioDia).ok && !WAs.saudeDe(chatsDe(20), meioDia).ok && /reconectad/.test(WAs.saudeDe(chatsDe(20), meioDia).aviso), 'saúde: recebeu há 30 min = ok; parado há 20 h = aviso de dados desatualizados');
+  const st = await call('whatsapp_status', {});
+  ok(typeof st.ok === 'boolean' && st.ultimaRecebida, 'whatsapp_status responde a última mensagem recebida');
   const sr = await call('whatsapp_sem_resposta', {});
   ok(sr.porTipo.clientes.length === 2 && sr.porTipo.fornecedores.length === 1 && !sr.porTipo.equipe && !sr.porTipo['outros grupos'], 'sem resposta separado por tipo (o que o Samir respondeu e os grupos pessoais ficam fora)');
   ok(tipoDe('Lucas Andrade') === 'cliente' && tipoDe('Villa Odara - Financeiro') === 'grupo' && tipoDe('Família') === 'grupo', 'contato @lid reconhecido pelo nome do CRM; grupo da Villa não é da equipe');
