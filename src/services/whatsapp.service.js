@@ -58,10 +58,27 @@ function classificar(c, db) {
   if (ehFone && fone && !fone.startsWith('55')) return 'fornecedor';
   return 'outro';
 }
-async function conversas(db, a) {
+const chatsBrutos = async () => lista(await api('/chat/findChats', {}, 180000)).filter(c => c && c.remoteJid && !/broadcast|newsletter|status@/.test(c.remoteJid));
+/**
+ * Saúde da conexão: quando foi a última mensagem RECEBIDA. Em 10–11/12/2026 a conexão do servidor ficou
+ * "meio morta" (enviava, mas não recebia) e o radar e o Claude leram um WhatsApp parado no meio-dia anterior
+ * como se não houvesse nada novo. Sem receber há 2 h+ das 9h às 22h (ou 6 h+ fora disso) = dados desatualizados.
+ */
+function saudeDe(cs, agora) {
+  agora = agora || Date.now();
+  let rec = 0, env = 0;
+  cs.forEach(c => { const lm = c.lastMessage || {}, ts = Number(lm.messageTimestamp || 0) * 1000; if (!lm.key || !ts) return; if (lm.key.fromMe) env = Math.max(env, ts); else rec = Math.max(rec, ts); });
+  const horas = rec ? Math.round((agora - rec) / H * 10) / 10 : null, horaLocal = new Date(agora - 3 * H).getUTCHours();
+  const limite = horaLocal >= 9 && horaLocal < 22 ? 2 : 6;
+  const atrasado = !rec || horas >= limite;
+  return { ok: !atrasado, ultimaRecebida: rec ? quando(rec / 1000) : null, horasSemReceber: horas, ultimaEnviada: env ? quando(env / 1000) : null,
+    aviso: atrasado ? `⚠️ O WhatsApp do servidor não recebe mensagens desde ${rec ? quando(rec / 1000) : '(nenhuma)'} (${horas != null ? horas + ' h' : 'sem registro'}). Tudo o que chegou depois NÃO aparece aqui: não trate a falta de mensagens como falta de pendências. Avise o Samir no início da resposta que o WhatsApp do servidor precisa ser reconectado (Claude: "reconectar WhatsApp").` : '' };
+}
+async function saude() { return saudeDe(await chatsBrutos()); }
+async function conversas(db, a, brutos) {
   a = a || {};
   const horas = Math.min(+a.horas || 48, 24 * 14), desde = Date.now() - horas * H, q = semAc(a.busca);
-  const cs = lista(await api('/chat/findChats', {}, 180000)).filter(c => c && c.remoteJid && !/broadcast|newsletter|status@/.test(c.remoteJid));
+  const cs = brutos || await chatsBrutos();
   return cs.map(c => {
     const lm = c.lastMessage || {}, ts = Number(lm.messageTimestamp || 0) * 1000;
     return { conversa: c.remoteJid, nome: c.pushName || c.name || c.remoteJid.split('@')[0], tipo: classificar(c, db), ultima: ts ? quando(ts / 1000) : '', horasAtras: ts ? Math.round((Date.now() - ts) / H * 10) / 10 : null,
@@ -96,12 +113,13 @@ async function anexo(a) {
 }
 async function semResposta(db, a) {
   a = a || {};
-  const cs = await conversas(db, { horas: Math.min(+a.horas || 72, 24 * 14), limite: 200 });
+  const brutos = await chatsBrutos(), sd = saudeDe(brutos);
+  const cs = await conversas(db, { horas: Math.min(+a.horas || 72, 24 * 14), limite: 200 }, brutos);
   const min = +a.minimoHoras >= 0 ? +a.minimoHoras : 1;
   /* Contato avulso fora do CRM entra (pode ser cliente novo); grupo pessoal só com incluirOutros. */
   const pend = cs.filter(c => c.ultimaDe && c.ultimaDe !== 'Samir' && c.horasAtras >= min && (a.incluirOutros || c.tipo !== 'grupo') && !/^(ok|obrigad|valeu|👍|blz|beleza|show)\b/i.test(c.previa));
   const grupos = {};
   pend.forEach(c => { const g = c.tipo === 'cliente' ? 'clientes' : c.tipo === 'equipe' || c.tipo === 'grupo da equipe' ? 'equipe' : c.tipo === 'fornecedor' ? 'fornecedores' : c.tipo === 'grupo de operação' ? 'grupos de operação' : c.tipo === 'outro' ? 'contatos fora do CRM (podem ser clientes novos)' : 'outros grupos'; (grupos[g] = grupos[g] || []).push(c); });
-  return { total: pend.length, obs: 'Última mensagem de outra pessoa e sem resposta do Samir. Em grupo, alguém da equipe pode já ter respondido depois: confira com whatsapp_ler.', porTipo: grupos };
+  return { saude: sd, total: pend.length, obs: 'Última mensagem de outra pessoa e sem resposta do Samir. Em grupo, alguém da equipe pode já ter respondido depois: confira com whatsapp_ler.', porTipo: grupos };
 }
-module.exports = { configurado, conversas, ler, anexo, semResposta, classificar };
+module.exports = { configurado, conversas, ler, anexo, semResposta, classificar, saude, saudeDe, chatsBrutos };
