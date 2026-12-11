@@ -185,7 +185,7 @@ const perto = (a, b, t) => Math.abs(a - b) < (t || 0.01);
   const ini = mcp.tratar({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, db, W);
   const lst = mcp.tratar({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, db, W);
   const call = mcp.tratar({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'resumo_operacao', arguments: { op: 'op50' } } }, db, W, '2026-10-26');
-  ok(ini.result.capabilities.tools && lst.result.tools.length === 75 && JSON.parse(call.result.content[0].text).contaCorrente.saldo === -200, 'MCP: inicializa, lista 75 ferramentas e responde o resumo da OP50');
+  ok(ini.result.capabilities.tools && lst.result.tools.length === 76 && JSON.parse(call.result.content[0].text).contaCorrente.saldo === -200, 'MCP: inicializa, lista 76 ferramentas e responde o resumo da OP50');
   ok(mcp.tratar({ jsonrpc: '2.0', method: 'notifications/initialized' }, db, W) === null && mcp.tratar({ jsonrpc: '2.0', id: 9, method: 'x' }, db, W).error.code === -32601, 'MCP: notificação sem resposta; método desconhecido devolve erro');
 
   console.log('\nIA: conferência de documentos (simulada):');
