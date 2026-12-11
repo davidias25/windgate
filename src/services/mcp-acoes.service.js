@@ -759,7 +759,7 @@ A.email_encaminhar = { registrar: true, def: { description: 'Encaminha um e-mail
 /* ======================= WhatsApp (só leitura) e relatórios das automações ======================= */
 const WA = () => require('./whatsapp.service');
 A.whatsapp_conversas = { leitura: true, def: { description: 'Conversas recentes do WhatsApp do Samir (contatos e grupos): quem falou por último, há quantas horas, prévia e tipo (cliente do CRM, equipe, fornecedor estrangeiro, grupo de operação, grupo da equipe, outro). Só leitura.', inputSchema: { type: 'object', properties: { horas: { type: 'number', description: 'Janela, padrão 48' }, tipo: { type: 'string', description: 'cliente, equipe, fornecedor, grupo, grupo de operação, outro' }, busca: { type: 'string' }, limite: { type: 'number' } } } },
-  fn: async (a, db) => ({ conversas: await WA().conversas(db, a) }) };
+  fn: async (a, db) => { const b = await WA().chatsBrutos(); const sd = WA().saudeDe(b); return Object.assign(sd.ok ? {} : { AVISO: sd.aviso }, { saude: sd, conversas: await WA().conversas(db, a, b) }); } };
 A.whatsapp_ler = { leitura: true, def: { description: 'Lê as últimas mensagens de uma conversa do WhatsApp do Samir (por nome do contato/grupo ou id), com a lista de anexos. Só leitura.', inputSchema: { type: 'object', properties: { conversa: { type: 'string' }, limite: { type: 'number', description: 'Padrão 40, máximo 150' } }, required: ['conversa'] } },
   fn: async a => WA().ler(a) };
 A.whatsapp_anexo = { leitura: true, def: { description: 'Abre um anexo de uma mensagem do WhatsApp (comprovante, PI, NF): imagem volta como imagem, PDF vira texto. Use o id da mensagem de whatsapp_ler.', inputSchema: { type: 'object', properties: { conversa: { type: 'string' }, id: { type: 'string' } }, required: ['conversa', 'id'] } },
@@ -770,8 +770,10 @@ A.whatsapp_anexo = { leitura: true, def: { description: 'Abre um anexo de uma me
     if (/spreadsheet|excel/.test(r.mime) || /\.xlsx?$/i.test(r.nome)) { const X = require('xlsx'), wb = X.read(r.buffer, { type: 'buffer' }); return { nome: r.nome, abas: wb.SheetNames.slice(0, 6).map(s => ({ aba: s, csv: X.utils.sheet_to_csv(wb.Sheets[s]).slice(0, 20000) })) }; }
     return erro('Anexo de tipo que não sei abrir aqui (' + r.mime + ').');
   } };
+A.whatsapp_status = { leitura: true, def: { description: 'Saúde do WhatsApp do servidor: última mensagem recebida e se os dados estão atualizados. Chame ANTES de montar panorama, radar ou lista de pendências a partir do WhatsApp; se não estiver ok, avise o Samir logo no início.', inputSchema: { type: 'object', properties: {} } },
+  fn: async () => WA().saude() };
 A.whatsapp_sem_resposta = { leitura: true, def: { description: 'O que está sem resposta no WhatsApp do Samir (última mensagem de outra pessoa), separado em clientes, equipe, fornecedores e grupos. Só leitura.', inputSchema: { type: 'object', properties: { horas: { type: 'number', description: 'Janela, padrão 72' }, minimoHoras: { type: 'number', description: 'Esperando há pelo menos N horas (padrão 1)' }, incluirOutros: { type: 'boolean', description: 'Incluir também os grupos pessoais (família, amigos). Contatos avulsos fora do CRM já entram, porque podem ser clientes novos.' } } } },
-  fn: async (a, db) => WA().semResposta(db, a) };
+  fn: async (a, db) => { const r = await WA().semResposta(db, a); return r && r.saude && !r.saude.ok ? Object.assign({ AVISO: r.saude.aviso }, r) : r; } };
 A.relatorios_automacao = { leitura: true, def: { description: 'Últimos relatórios completos das automações do servidor: radar do WhatsApp (7h30 e 17h30), lançamento financeiro, leads e agente dos fornecedores da China, e cotações automáticas.', inputSchema: { type: 'object', properties: { tipo: { type: 'string', description: 'radar, financeiro, leads, china, cotacoes ou vazio para todos' } } } },
   fn: (a, db) => (db.hubRelatorios || []).filter(r => r && (!a.tipo || r.tipo === a.tipo)).sort((x, y) => String(y.em).localeCompare(String(x.em))).slice(0, 12).map(r => ({ tipo: r.tipo, titulo: r.titulo || '', em: r.em, texto: r.texto })) };
 
