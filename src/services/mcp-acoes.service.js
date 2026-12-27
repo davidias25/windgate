@@ -113,24 +113,41 @@ async function baixar(link) {
   if (!r.ok) throw new Error('Não consegui baixar o arquivo (' + r.status + ').');
   return Buffer.from(await r.arrayBuffer());
 }
-function tipoDoArquivo(nome, buf) {
-  const n = String(nome || '').toLowerCase();
-  if (buf && buf.slice(0, 4).toString() === '%PDF') return 'application/pdf';
-  if (/\.(png)$/.test(n) || (buf && buf[0] === 0x89 && buf[1] === 0x50)) return 'image/png';
-  if (/\.(jpe?g)$/.test(n) || (buf && buf[0] === 0xff && buf[1] === 0xd8)) return 'image/jpeg';
-  if (/\.webp$/.test(n)) return 'image/webp';
-  if (/\.(xlsx|xls|ods)$/.test(n)) return 'planilha';
-  if (/\.(csv|txt|xml|json|html?|md|ofx)$/.test(n)) return 'text/plain';
-  return 'application/octet-stream';
+/* Leitura de arquivos (PDF com texto ou escaneado, foto, planilha, Word): sem depender da chave da API. */
+const LEITOR = () => require('./leitor-arquivos.service');
+async function lerArquivo(buf, o) { const r = await LEITOR().ler(buf, o); return r && r.erro ? erro(r.erro) : r; }
+const PARAM_PAGINAS = { type: 'string', description: 'Páginas do PDF, ex.: "1-3,7" (padrão: todas; páginas escaneadas vêm como imagem, até 6 por chamada)' };
+const PARAM_FONTE = { type: 'object', description: 'De onde vem o arquivo: um destes', properties: {
+  documento: { type: 'string', description: '_id de um documento do Hub' }, link: { type: 'string', description: 'Link direto, do Hub, do Google Drive/Docs ou Dropbox' },
+  lancamento: { type: 'string', description: '_id de um lançamento: o comprovante dele' }, comprovante: { type: 'number' },
+  whatsapp: { type: 'object', properties: { conversa: { type: 'string' }, id: { type: 'string', description: 'id da mensagem (whatsapp_ler)' } } },
+  email: { type: 'object', properties: { uid: { type: 'number' }, pasta: { type: 'string' }, indice: { type: 'number' }, nome: { type: 'string' } } },
+  arquivo: { type: 'object', properties: { nome: { type: 'string' }, base64: { type: 'string' }, mime: { type: 'string' } } } } };
+/** Pega o arquivo de qualquer origem: { buffer, nome, mime, link? } (ou lança erro legível). */
+async function obterArquivo(f, db) {
+  f = f || {};
+  if (f.arquivo && f.arquivo.base64) { const b = Buffer.from(String(f.arquivo.base64).replace(/^data:[^,]+,/, ''), 'base64'); if (!b.length) throw new Error('Arquivo vazio.'); return { buffer: b, nome: txt(f.arquivo.nome, 160) || 'arquivo', mime: f.arquivo.mime || '' }; }
+  if (f.whatsapp) { const r = await WA().anexo(f.whatsapp); if (r.erro) throw new Error(r.erro); return { buffer: r.buffer, nome: r.nome || (f.whatsapp.id + extDeMime(r.mime)), mime: r.mime }; }
+  if (f.email) { const r = await require('./webmail.service').anexo(f.email); if (r.erro) throw new Error(r.erro); return { buffer: r.buffer, nome: r.nome, mime: r.mime }; }
+  let link = txt(f.link, 2000), nome = '';
+  if (f.lancamento) {
+    const l = achar(db.fin, f.lancamento); if (!l) throw new Error('Lançamento não encontrado.');
+    const lks = (l.comprovantes || []).map(k => k && k.link).filter(Boolean).concat(l.comp && /^https?:/.test(l.comp) ? [l.comp] : []);
+    if (!lks.length) throw new Error('Esse lançamento não tem comprovante anexado.');
+    link = lks[Math.min(Math.max(+f.comprovante || 0, 0), lks.length - 1)]; nome = 'Comprovante ' + (l.desc || '');
+  } else if (f.documento || f.id) { const d = achar(db.docs, f.documento || f.id) || achar(db.crmDocs, f.documento || f.id); if (!d) throw new Error('Documento não encontrado.'); link = d.link; nome = d.nome || ''; }
+  if (!/^https?:\/\//.test(link)) throw new Error('Informe de onde vem o arquivo: documento, link, lançamento, whatsapp, email ou arquivo.');
+  let buf; try { buf = await baixar(LEITOR().linkDireto(link)); } catch (e) { throw new Error(e.message + (/google\.com/.test(link) ? ' O arquivo do Drive precisa estar compartilhado como "qualquer pessoa com o link".' : '')); }
+  if (/^\s*<(!doctype|html)/i.test(buf.slice(0, 200).toString())) throw new Error('O link abriu uma página, não um arquivo. Se for do Drive, compartilhe como "qualquer pessoa com o link" ou suba o arquivo no Hub.');
+  return { buffer: buf, nome: nome || decodeURIComponent(link.split('?')[0].split('/').pop()), mime: '', link };
 }
-
-async function lerPdf(buf) {
-  if (!process.env.ANTHROPIC_API_KEY) return erro('Leitura de PDF precisa da ANTHROPIC_API_KEY no servidor do Hub.');
-  if (buf.length > 20 * 1024 * 1024) return erro('PDF acima de 20 MB.');
-  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify(require('./ia.service').comPensamento({ model: process.env.WINDGATE_IA_MODELO || 'claude-sonnet-5-5', max_tokens: 8000, messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') } }, { type: 'text', text: 'Transcreva o conteúdo deste documento, fiel, em texto corrido e tabelas em markdown. Não resuma nem comente.' }] }] })) });
-  const j = await r.json().catch(() => ({})); if (!r.ok) return erro('Não consegui ler o PDF: ' + ((j.error && j.error.message) || r.status));
-  return { texto: (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n') };
+const extDeMime = m => ({ 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'audio/ogg': '.ogg', 'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'video/mp4': '.mp4' })[String(m || '').split(';')[0]] || '';
+/** Guarda um buffer no Storage do Hub e devolve o link. */
+const guardarBuffer = (buf, nome, mime) => guardarArquivo({ nome, mime, base64: buf.toString('base64') });
+const TRANSC = () => require('./transcricao.service');
+async function ouvir(r) {
+  const t = await TRANSC().transcrever(r.buffer, { nome: r.nome, mime: r.mime });
+  return t.erro ? erro(t.erro) : Object.assign({ nome: r.nome, tipo: /^video\//.test(r.mime) ? 'vídeo (som transcrito)' : 'áudio', transcricao: t.texto }, t.duracaoSeg ? { duracaoSeg: t.duracaoSeg } : {}, t.idioma ? { idioma: t.idioma } : {}, t.aviso ? { aviso: t.aviso } : {});
 }
 
 /* ======================= Resumos ======================= */
@@ -364,8 +381,14 @@ A.cambio_registrar = { def: { description: 'Registra um câmbio fechado/liquidad
     db.hubCambio.unshift(x);
     return { ok: true, cambio: x, _resumo: `Câmbio ${x.op} US$ ${x.valorME} = ${WX.fmtBRL(x.valorBRL)}` };
   } };
-A.arquivo_subir = { leitura: true, def: { description: 'Sobe um arquivo (base64) para o Storage do Hub e devolve o link, sem anexar a nada.', inputSchema: { type: 'object', properties: { nome: { type: 'string' }, base64: { type: 'string' }, mime: { type: 'string' } }, required: ['nome', 'base64'] } },
-  fn: async a => { const link = await guardarArquivo(a); return link ? { ok: true, link } : erro('Arquivo vazio.'); } };
+A.arquivo_subir = { leitura: true, def: { description: 'Baixa um arquivo de qualquer origem (anexo do WhatsApp, anexo de e-mail, link, Drive) ou recebe em base64 e guarda no Storage do Hub, devolvendo um link para baixar ou usar em fin_anexar, fin_baixar, documento_enviar ou e-mail. Não anexa a nada sozinho.', inputSchema: { type: 'object', properties: { nome: { type: 'string', description: 'Nome do arquivo (opcional quando vem do WhatsApp/e-mail)' }, base64: { type: 'string' }, mime: { type: 'string' }, whatsapp: PARAM_FONTE.properties.whatsapp, email: PARAM_FONTE.properties.email, link: { type: 'string' } } } },
+  fn: async (a, db) => {
+    let r; try { r = a.base64 ? { buffer: Buffer.from(String(a.base64).replace(/^data:[^,]+,/, ''), 'base64'), nome: a.nome, mime: a.mime } : await obterArquivo(a, db); } catch (e) { return erro(e.message); }
+    if (!r.buffer || !r.buffer.length) return erro('Arquivo vazio.');
+    const nome = txt(a.nome, 150) || r.nome || 'arquivo';
+    let link; try { link = await guardarBuffer(r.buffer, nome, a.mime || r.mime || 'application/octet-stream'); } catch (e) { return erro(e.message); }
+    return { ok: true, link, nome, tamanhoKB: Math.round(r.buffer.length / 1024) };
+  } };
 A.saldos_bancarios = { leitura: true, def: { description: 'Caixa de hoje por conta bancária: saldo do último extrato + lançamentos realizados depois dele (a mesma conta do Financeiro e da Torre). Mostra a data do extrato de cada conta.', inputSchema: { type: 'object', properties: { empresa: { type: 'string', description: 'WindGate, JeT ou vazio para as duas' } } } },
   fn: (a, db, c) => { const cx = WX.caixaHoje(db, a.empresa || '', c.hoje) || {};
     return { hoje: c.hoje, total: cx.total != null ? cx.total : (cx.contas || []).reduce((s, x) => s + (+x.saldo || 0), 0), composicao: WX.composicaoCaixa ? WX.composicaoCaixa(cx) : '',
@@ -682,11 +705,12 @@ A.documentos = { leitura: true, def: { description: 'Lista os documentos do Hub 
     const ds = (db.docs || []).filter(d => d && !d.removidoEm && !d.substituidoPor && (!op || String(d.op || '').toUpperCase() === op) && (!q || semAc(d.nome + ' ' + d.cat + ' ' + d.obs + ' ' + d.op).includes(q))).map(docResumo);
     const cd = (db.crmDocs || []).filter(d => d && !d.removidoEm && !op && (!q || semAc(JSON.stringify(d)).includes(q))).map(d => Object.assign(docResumo(d), { clienteId: d.clienteId || '' }));
     return { total: ds.length + cd.length, documentos: ds.concat(cd).slice(0, 120) }; } };
-A.documento_enviar = { def: { description: 'Sobe um arquivo (base64) ou registra um link como documento de uma operação no Hub (aba Documentos), com tipo e versão. Para comprovante ou nota de um lançamento, use fin_anexar ou fin_baixar.', inputSchema: { type: 'object', properties: {
+A.documento_enviar = { def: { description: 'Guarda um arquivo como documento de uma operação no Hub (aba Documentos), com tipo e versão: anexo do WhatsApp, anexo de e-mail, arquivo (base64) ou link. Para comprovante ou nota de um lançamento, use fin_anexar ou fin_baixar.', inputSchema: { type: 'object', properties: {
     op: { type: 'string' }, tipo: { type: 'string', description: 'Tipo do documento (ex.: invoice, packing, bl, duimp, nfe, contrato, proforma, outros)' }, nome: { type: 'string' }, obs: { type: 'string' }, rascunho: { type: 'boolean' },
-    link: { type: 'string' }, arquivo: { type: 'object', properties: { nome: { type: 'string' }, base64: { type: 'string' }, mime: { type: 'string' } } } } } },
+    link: { type: 'string' }, arquivo: { type: 'object', properties: { nome: { type: 'string' }, base64: { type: 'string' }, mime: { type: 'string' } } }, whatsapp: PARAM_FONTE.properties.whatsapp, email: PARAM_FONTE.properties.email } } },
   fn: async (a, db) => {
     const op = txt(a.op).toUpperCase(); if (op && !opDe(db, op)) return erro('Operação não encontrada.');
+    if (a.whatsapp || a.email) { try { const r = await obterArquivo({ whatsapp: a.whatsapp, email: a.email }, db); a = Object.assign({}, a, { arquivo: { nome: a.nome || r.nome, mime: r.mime, base64: r.buffer.toString('base64') } }); } catch (e) { return erro(e.message); } }
     const tipos = (WX.DOC_TIPOS || []).map(t => t.k), tipo = tipos.includes(a.tipo) ? a.tipo : (tipos.includes('outros') ? 'outros' : (tipos[0] || 'outros'));
     const link = await linkOuArquivo(a); if (!link) return erro('Mande o arquivo (base64) ou um link.');
     garantir(db, 'docs');
@@ -696,17 +720,45 @@ A.documento_enviar = { def: { description: 'Sobe um arquivo (base64) ou registra
     db.docs.unshift(d);
     return { ok: true, documento: docResumo(d), _resumo: `Documento ${nome} ${op}` };
   } };
-A.documento_ler = { leitura: true, def: { description: 'Lê um documento do Hub (por _id ou link): PDF vira texto, imagem volta como imagem, planilha vira tabela.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, link: { type: 'string' } } } },
+A.documento_ler = { leitura: true, def: { description: 'Abre qualquer arquivo do Hub ou de um link (documento de operação/CRM, comprovante de um lançamento do Financeiro, link do Google Drive/Docs, Dropbox ou link direto): PDF com texto vira texto, PDF escaneado e foto voltam como imagem para você ler, planilha vira tabela, Word vira texto e áudio vira transcrição.', inputSchema: { type: 'object', properties: { id: { type: 'string', description: '_id do documento (de documentos)' }, link: { type: 'string' }, lancamento: { type: 'string', description: '_id de um lançamento do Financeiro: abre o comprovante dele' }, comprovante: { type: 'number', description: 'Qual comprovante do lançamento (padrão 0, o primeiro)' }, paginas: PARAM_PAGINAS } } },
   fn: async (a, db) => {
-    let link = txt(a.link, 2000), nome = '';
-    if (a.id) { const d = achar(db.docs, a.id) || achar(db.crmDocs, a.id); if (!d) return erro('Documento não encontrado.'); link = d.link; nome = d.nome || ''; }
-    if (!/^https?:\/\//.test(link)) return erro('Documento sem link de arquivo.');
-    const buf = await baixar(link); const tipo = tipoDoArquivo(nome || link.split('?')[0], buf);
-    if (tipo.startsWith('image/')) { if (buf.length > 4.5 * 1024 * 1024) return erro('Imagem grande demais para ler aqui (acima de 4,5 MB).'); return { _conteudo: [{ type: 'text', text: JSON.stringify({ nome, link }) }, { type: 'image', data: buf.toString('base64'), mimeType: tipo }] }; }
-    if (tipo === 'planilha') { const X = require('xlsx'), wb = X.read(buf, { type: 'buffer' }); return { nome, link, abas: wb.SheetNames.slice(0, 6).map(s => ({ aba: s, csv: X.utils.sheet_to_csv(wb.Sheets[s]).slice(0, 20000) })) }; }
-    if (tipo === 'text/plain') return { nome, link, texto: buf.toString('utf8').slice(0, 40000) };
-    if (tipo === 'application/pdf') { const t = await lerPdf(buf); return t.erro ? t : { nome, link, texto: t.texto }; }
-    return erro('Formato que não sei ler aqui. Link: ' + link);
+    let r; try { r = await obterArquivo(a, db); } catch (e) { return erro(e.message); }
+    if (/\.(ogg|opus|mp3|m4a|wav|webm)$/i.test(r.nome) || /^audio\//.test(r.mime)) return ouvir(r);
+    const out = await lerArquivo(r.buffer, { nome: r.nome, mime: r.mime, paginas: a.paginas });
+    if (out && !out._conteudo && !out.erro && r.link) out.link = r.link;
+    return out;
+  } };
+
+A.pdf_editar = { def: { description: 'Monta ou edita um PDF e guarda no Hub (o original nunca é apagado): junta vários PDFs e fotos num só (cada foto vira uma página), separa, remove, reordena ou gira páginas, escreve texto, tapa um trecho (para trocar um valor: cobrir + texto), põe assinatura/logo/carimbo, marca d\'água, numera páginas e preenche formulário. Sem operações e com uma fonte só, devolve o tamanho das páginas e os campos do formulário, para você saber onde escrever (posições em mm a partir do canto de cima à esquerda; use documento_ler para ver a página). Com salvarNaOp, entra como documento da operação (nova versão se já existir com o mesmo nome).', inputSchema: { type: 'object', properties: {
+    fontes: { type: 'array', items: PARAM_FONTE, description: 'Arquivos na ordem em que entram no PDF final' },
+    operacoes: { type: 'array', description: 'Aplicadas em ordem', items: { type: 'object', properties: {
+      acao: { type: 'string', enum: ['manter', 'remover', 'reordenar', 'girar', 'texto', 'cobrir', 'imagem', 'marca_dagua', 'numerar', 'preencher'] },
+      paginas: { type: 'string', description: 'Ex.: "1-3,5" ou "todas"' }, pagina: { type: 'number' }, ordem: { type: 'string', description: 'reordenar: ex. "3,1,2"' }, graus: { type: 'number' },
+      texto: { type: 'string' }, x: { type: 'number', description: 'mm da esquerda' }, y: { type: 'number', description: 'mm do topo' }, largura: { type: 'number', description: 'mm (texto: quebra de linha; imagem/cobrir: largura)' }, altura: { type: 'number', description: 'mm' },
+      tamanho: { type: 'number', description: 'tamanho da letra (pt)' }, negrito: { type: 'boolean' }, cor: { type: 'string', description: '#RRGGBB' }, opacidade: { type: 'number' },
+      fonte: PARAM_FONTE, campos: { type: 'object', description: 'preencher: { "nome do campo": "valor" }' }, travar: { type: 'boolean', description: 'preencher: trava o formulário depois' } }, required: ['acao'] } },
+    nome: { type: 'string', description: 'Nome do arquivo final' }, salvarNaOp: { type: 'string', description: 'Ex.: OP231 — guarda como documento da operação' }, tipo: { type: 'string', description: 'Tipo do documento na operação (invoice, packing, bl, contrato, proforma, outros...)' }, obs: { type: 'string' } }, required: ['fontes'] } },
+  fn: async (a, db) => {
+    const fontes = Array.isArray(a.fontes) ? a.fontes : []; if (!fontes.length) return erro('Informe ao menos uma fonte.');
+    if (fontes.length > 30) return erro('No máximo 30 arquivos por vez.');
+    const PE = require('./pdf-editor.service'), ops = Array.isArray(a.operacoes) ? a.operacoes : [];
+    let arqs; try { arqs = []; for (const f of fontes) arqs.push(await obterArquivo(f, db)); } catch (e) { return erro(e.message); }
+    if (!ops.length && arqs.length === 1) { try { return Object.assign({ nome: arqs[0].nome }, await PE.info(arqs[0].buffer), { dica: 'Posições em mm a partir do canto de cima à esquerda. Para ver a página: documento_ler.' }); } catch (e) { return erro('Não consegui abrir o PDF: ' + e.message); } }
+    let r; try { r = await PE.montar(arqs, ops, async f => (await obterArquivo(f, db)).buffer); } catch (e) { return erro(e.message); }
+    let nome = txt(a.nome, 150) || (arqs.length > 1 ? 'Documentos juntos' : String(arqs[0].nome || 'documento').replace(/\.[a-z0-9]+$/i, '') + ' (editado)');
+    if (!/\.pdf$/i.test(nome)) nome += '.pdf';
+    let link; try { link = await guardarBuffer(r.buffer, nome, 'application/pdf'); } catch (e) { return erro(e.message); }
+    const out = { ok: true, link, nome, tamanhoKB: Math.round(r.buffer.length / 1024), paginas: r.info.paginas, feito: r.feito, dica: 'Confira o resultado com documento_ler (link) antes de mandar a alguém.' };
+    if (a.salvarNaOp) {
+      const op = txt(a.salvarNaOp).toUpperCase(); if (!opDe(db, op)) return erro('Operação não encontrada (o PDF ficou no link: ' + link + ').');
+      const tipos = (WX.DOC_TIPOS || []).map(t => t.k), tipo = tipos.includes(a.tipo) ? a.tipo : (tipos.includes('outros') ? 'outros' : (tipos[0] || 'outros'));
+      garantir(db, 'docs');
+      const meta = WX.docTipoMeta(tipo) || {}, agora = new Date().toISOString(), nomeDoc = nome.replace(/\.pdf$/i, '');
+      const d = { _id: novoId(), op, tipo, grupo: ['invoice', 'packing', 'bl'].includes(tipo) ? 'embarque' : ['duimp', 'nfe'].includes(tipo) ? 'chegada' : meta.restrito ? 'contratos' : 'outros',
+        nome: nomeDoc, cat: meta.l || tipo, link, status: 'recebido', obs: txt(a.obs, 500) || ('Editado pelo Claude: ' + r.feito.join('; ')).slice(0, 500), data: agora.slice(0, 10), dataUpload: agora, por: POR, versao: WX.proximaVersao(db, op, tipo, nomeDoc), rascunho: false, conferencias: [] };
+      db.docs.unshift(d); out.documento = docResumo(d); out._resumo = `PDF ${nomeDoc} em ${op}`;
+    } else { out._registrar = true; out._resumo = `PDF montado: ${nome}`; }
+    return out;
   } };
 
 /* ======================= Fretes e sourcing ======================= */
@@ -749,6 +801,8 @@ async function anexosDe(lista) {
   return out;
 }
 const exigeAprovacao = a => (a.aprovadoPeloSamir === true ? null : erro('Envio de e-mail só com a aprovação do Samir nesta conversa: mostre o texto e os destinatários e chame de novo com aprovadoPeloSamir=true.'));
+A.email_anexo = { leitura: true, def: { description: 'Abre um anexo de um e-mail do webmail (PI, invoice, BL, comprovante, NF, planilha, foto): PDF com texto vira texto, PDF escaneado e foto voltam como imagem para você ler. Use o uid e o indice que email_ler mostra.', inputSchema: { type: 'object', properties: { uid: { type: 'number' }, pasta: { type: 'string', description: 'INBOX (padrão) ou o caminho da pasta' }, indice: { type: 'number', description: 'Posição do anexo na lista de email_ler (padrão 0)' }, nome: { type: 'string', description: 'Ou o nome do arquivo' }, paginas: PARAM_PAGINAS }, required: ['uid'] } },
+  fn: async a => { const r = await require('./webmail.service').anexo(a); if (r.erro) return r; return lerArquivo(r.buffer, { nome: r.nome, mime: r.mime, paginas: a.paginas }); } };
 A.email_enviar = { registrar: true, def: { description: 'Envia um e-mail novo pelo samir@windgate.com.br (fica na pasta Enviados). ' + avisoEnvio, inputSchema: { type: 'object', properties: { para: { type: 'string', description: 'Um ou mais, separados por vírgula' }, cc: { type: 'string' }, cco: { type: 'string' }, assunto: { type: 'string' }, texto: { type: 'string' }, anexos: ESQ_ANEXOS, aprovadoPeloSamir: { type: 'boolean' } }, required: ['para', 'assunto', 'texto', 'aprovadoPeloSamir'] } },
   fn: async a => { const x = exigeAprovacao(a); if (x) return x; const r = await require('./webmail.service').enviar({ para: a.para, cc: a.cc, cco: a.cco, assunto: a.assunto, texto: a.texto, anexos: await anexosDe(a.anexos) }); return Object.assign({ ok: true }, r, { _registrar: true, _resumo: `E-mail para ${a.para}: ${txt(a.assunto, 120)}` }); } };
 A.email_responder = { registrar: true, def: { description: 'Responde um e-mail do webmail (uid de emails_recentes/emails_sem_resposta), no mesmo fio, citando o original. ' + avisoEnvio, inputSchema: { type: 'object', properties: { uid: { type: 'number' }, pasta: { type: 'string' }, texto: { type: 'string' }, responderTodos: { type: 'boolean' }, cc: { type: 'string' }, anexos: ESQ_ANEXOS, aprovadoPeloSamir: { type: 'boolean' } }, required: ['uid', 'texto', 'aprovadoPeloSamir'] } },
@@ -760,15 +814,25 @@ A.email_encaminhar = { registrar: true, def: { description: 'Encaminha um e-mail
 const WA = () => require('./whatsapp.service');
 A.whatsapp_conversas = { leitura: true, def: { description: 'Conversas recentes do WhatsApp do Samir (contatos e grupos): quem falou por último, há quantas horas, prévia e tipo (cliente do CRM, equipe, fornecedor estrangeiro, grupo de operação, grupo da equipe, outro). Só leitura.', inputSchema: { type: 'object', properties: { horas: { type: 'number', description: 'Janela, padrão 48' }, tipo: { type: 'string', description: 'cliente, equipe, fornecedor, grupo, grupo de operação, outro' }, busca: { type: 'string' }, limite: { type: 'number' } } } },
   fn: async (a, db) => { const b = await WA().chatsBrutos(); const sd = WA().saudeDe(b); return Object.assign(sd.ok ? {} : { AVISO: sd.aviso }, { saude: sd, conversas: await WA().conversas(db, a, b) }); } };
-A.whatsapp_ler = { leitura: true, def: { description: 'Lê as últimas mensagens de uma conversa do WhatsApp do Samir (por nome do contato/grupo ou id), com a lista de anexos. Só leitura.', inputSchema: { type: 'object', properties: { conversa: { type: 'string' }, limite: { type: 'number', description: 'Padrão 40, máximo 150' } }, required: ['conversa'] } },
-  fn: async a => WA().ler(a) };
-A.whatsapp_anexo = { leitura: true, def: { description: 'Abre um anexo de uma mensagem do WhatsApp (comprovante, PI, NF): imagem volta como imagem, PDF vira texto. Use o id da mensagem de whatsapp_ler.', inputSchema: { type: 'object', properties: { conversa: { type: 'string' }, id: { type: 'string' } }, required: ['conversa', 'id'] } },
+A.whatsapp_ler = { leitura: true, def: { description: 'Lê as últimas mensagens de uma conversa do WhatsApp do Samir (por nome do contato/grupo ou id), com a lista de anexos. Os áudios mais recentes já vêm transcritos (campo transcricao). Só leitura.', inputSchema: { type: 'object', properties: { conversa: { type: 'string' }, limite: { type: 'number', description: 'Padrão 40, máximo 150' }, transcrever: { type: 'boolean', description: 'Transcrever os áudios (padrão sim, até os 10 mais recentes)' } }, required: ['conversa'] } },
+  fn: async a => {
+    const r = await WA().ler(a); if (!r || r.erro || a.transcrever === false) return r;
+    const audios = (r.mensagens || []).filter(m => m.anexo && m.anexo.tipo === 'audio').slice(-10);
+    if (!audios.length) return r;
+    if (!TRANSC().configurado()) { r.avisoAudio = 'Há áudios na conversa, mas a transcrição está desligada (falta GROQ_API_KEY no Render).'; return r; }
+    for (let i = 0; i < audios.length; i += 4) await Promise.all(audios.slice(i, i + 4).map(async m => {
+      try { const x = await WA().anexo({ conversa: r.conversa, id: m.id }); if (x.erro) { m.transcricao = '(' + x.erro + ')'; return; } const t = await TRANSC().transcrever(x.buffer, { nome: x.nome, mime: x.mime }); m.transcricao = t.erro ? '(' + t.erro + ')' : t.texto; }
+      catch (e) { m.transcricao = '(não consegui transcrever)'; }
+    }));
+    const resto = (r.mensagens || []).filter(m => m.anexo && m.anexo.tipo === 'audio' && m.transcricao == null).length;
+    if (resto) r.avisoAudio = `${resto} áudio(s) mais antigo(s) sem transcrição: use whatsapp_anexo com o id.`;
+    return r;
+  } };
+A.whatsapp_anexo = { leitura: true, def: { description: 'Abre um anexo de uma mensagem do WhatsApp (comprovante, PI, NF, foto, planilha, Word, áudio, vídeo): PDF com texto vira texto, PDF escaneado e foto voltam como imagem para você ler, áudio (e o som do vídeo) vira transcrição. Para guardar no Hub: documento_enviar ou arquivo_subir com whatsapp. Use o id da mensagem de whatsapp_ler.', inputSchema: { type: 'object', properties: { conversa: { type: 'string' }, id: { type: 'string' }, paginas: PARAM_PAGINAS }, required: ['conversa', 'id'] } },
   fn: async a => {
     const r = await WA().anexo(a); if (r.erro) return r;
-    if (/^image\/(jpeg|png|webp|gif)$/.test(r.mime)) { if (r.buffer.length > 4.5 * 1024 * 1024) return erro('Imagem grande demais (acima de 4,5 MB).'); return { _conteudo: [{ type: 'text', text: JSON.stringify({ nome: r.nome, mime: r.mime }) }, { type: 'image', data: r.buffer.toString('base64'), mimeType: r.mime }] }; }
-    if (r.mime === 'application/pdf' || r.buffer.slice(0, 4).toString() === '%PDF') { const t = await lerPdf(r.buffer); return t.erro ? t : { nome: r.nome, texto: t.texto }; }
-    if (/spreadsheet|excel/.test(r.mime) || /\.xlsx?$/i.test(r.nome)) { const X = require('xlsx'), wb = X.read(r.buffer, { type: 'buffer' }); return { nome: r.nome, abas: wb.SheetNames.slice(0, 6).map(s => ({ aba: s, csv: X.utils.sheet_to_csv(wb.Sheets[s]).slice(0, 20000) })) }; }
-    return erro('Anexo de tipo que não sei abrir aqui (' + r.mime + ').');
+    if (/^(audio|video)\//.test(r.mime)) return ouvir(r);
+    return lerArquivo(r.buffer, { nome: r.nome, mime: r.mime, paginas: a.paginas });
   } };
 A.whatsapp_status = { leitura: true, def: { description: 'Saúde do WhatsApp do servidor: última mensagem recebida e se os dados estão atualizados. Chame ANTES de montar panorama, radar ou lista de pendências a partir do WhatsApp; se não estiver ok, avise o Samir logo no início.', inputSchema: { type: 'object', properties: {} } },
   fn: async () => WA().saude() };

@@ -37,7 +37,7 @@ function conteudo(x) {
   const m = x.message || {};
   const doc = m.documentMessage || (m.documentWithCaptionMessage && m.documentWithCaptionMessage.message && m.documentWithCaptionMessage.message.documentMessage);
   const t = m.conversation || (m.extendedTextMessage && m.extendedTextMessage.text) || (m.imageMessage && m.imageMessage.caption) || (doc && doc.caption) || (m.videoMessage && m.videoMessage.caption) || '';
-  const anexo = m.imageMessage ? { tipo: 'imagem' } : doc ? { tipo: 'documento', nome: doc.fileName || '', mime: doc.mimetype || '' } : m.audioMessage ? { tipo: 'audio' } : m.videoMessage ? { tipo: 'video' } : null;
+  const anexo = m.imageMessage ? { tipo: 'imagem' } : doc ? { tipo: 'documento', nome: doc.fileName || '', mime: doc.mimetype || '' } : m.audioMessage ? { tipo: 'audio', segundos: +m.audioMessage.seconds || undefined } : m.videoMessage ? { tipo: 'video' } : null;
   return { texto: String(t).replace(/\s+/g, ' ').trim(), anexo };
 }
 /** Quem é a conversa: grupo, cliente do CRM, equipe, fornecedor (número estrangeiro) ou outro. */

@@ -63,7 +63,27 @@ async function ler(a) {
       const { simpleParser } = require('mailparser');
       const p = await simpleParser(m.source);
       const texto = String(p.text || (p.html ? String(p.html).replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ') : '')).slice(0, 12000);
-      return { uid: m.uid, pasta, data: (p.date || new Date()).toISOString(), de: p.from && p.from.text, para: p.to && p.to.text, cc: p.cc && p.cc.text, assunto: p.subject || '', texto, anexos: (p.attachments || []).map(x => ({ nome: x.filename, tipo: x.contentType, tamanho: x.size })) };
+      return { uid: m.uid, pasta, data: (p.date || new Date()).toISOString(), de: p.from && p.from.text, para: p.to && p.to.text, cc: p.cc && p.cc.text, assunto: p.subject || '', texto, anexos: (p.attachments || []).map((x, i) => ({ indice: i, nome: x.filename, tipo: x.contentType, tamanho: x.size, assinatura: !!(x.related || x.contentDisposition === 'inline') })), dica: 'Para abrir um anexo: email_anexo com o uid e o indice.' };
+    } finally { lock.release(); }
+  });
+}
+/** Baixa um anexo do e-mail: { nome, mime, buffer } (por indice ou nome). */
+async function anexo(a) {
+  a = a || {};
+  if (!a.uid) return { erro: 'Informe o uid (de emails_recentes).' };
+  return comCaixa(async cli => {
+    const pasta = a.pasta || 'INBOX';
+    const lock = await cli.getMailboxLock(pasta);
+    try {
+      const m = await cli.fetchOne(String(a.uid), { source: true }, { uid: true });
+      if (!m) return { erro: 'E-mail não encontrado.' };
+      const { simpleParser } = require('mailparser');
+      const lista = (await simpleParser(m.source)).attachments || [];
+      if (!lista.length) return { erro: 'Este e-mail não tem anexo.' };
+      const q = String(a.nome || '').toLowerCase();
+      const x = q ? lista.find(y => String(y.filename || '').toLowerCase() === q) || lista.find(y => String(y.filename || '').toLowerCase().includes(q)) : lista[Number.isInteger(+a.indice) ? +a.indice : 0];
+      if (!x) return { erro: 'Anexo não encontrado. Anexos: ' + lista.map((y, i) => i + ': ' + y.filename).join('; ') };
+      return { nome: x.filename || 'anexo', mime: String(x.contentType || '').split(';')[0], buffer: x.content };
     } finally { lock.release(); }
   });
 }
@@ -144,4 +164,4 @@ async function encaminhar(a) {
   const anexos = (p.attachments || []).map(x => ({ filename: x.filename || 'anexo', content: x.content, contentType: x.contentType }));
   return despachar({ para: a.para, cc: a.cc, assunto: /^\s*(enc|fwd?)\s*:/i.test(p.subject || '') ? p.subject : 'Enc: ' + (p.subject || ''), texto: String(a.texto || '') + '\n\n' + cab + '\n\n' + String(p.text || '').slice(0, 20000), anexos });
 }
-module.exports = { configurado, listar, ler, semResposta, enviar, responder, encaminhar };
+module.exports = { configurado, listar, ler, anexo, semResposta, enviar, responder, encaminhar };
