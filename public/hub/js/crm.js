@@ -4,7 +4,7 @@
    O rótulo antigo (etapa) é mantido em sincronia enquanto os dois sistemas convivem. */
 (function () {
   const H = window.HUB, W = H.W, esc = H.esc;
-  let aba = 'funil', filtroResp = 'todos', filtroOrigem = '', busca = '', buscaCli = '';
+  let verSim = false, aba = 'funil', filtroResp = 'todos', filtroOrigem = '', busca = '', buscaCli = '';
   const eu = () => H.nomeUsuario(H.userKey);
   const valores = () => H.pode('crm.valores');
   const cliente = id => (H.db.crm || []).find(c => c && c._id === id);
@@ -17,9 +17,10 @@
     garantir();
     // Cotações aprovadas antes desta regra (ou no sistema antigo) entram uma vez no funil.
     if (W.funilDasCotacoes(H.db, { por: eu() })) H.salvar();
-    const db = H.db, hoje = W.hojeISO(), ind = W.indicadoresCrm(db, hoje, 90);
+    const db = H.db, hoje = W.hojeISO(), fl = W.funilLimpo ? W.funilLimpo(db) : { principais: db.crmOps.filter(Boolean), simulacoes: [], alternativas: [] }, foraDoFunil = fl.simulacoes.length + fl.alternativas.length,
+      ind = W.indicadoresCrm(Object.assign({}, db, { crmOps: fl.principais }), hoje, 90);
     const q = busca.trim().toLowerCase();
-    const lista = db.crmOps.filter(n => n && (filtroResp === 'todos' || (filtroResp === 'meus' ? n.resp === eu() : n.resp === filtroResp))
+    const lista = (verSim ? db.crmOps : fl.principais).filter(n => n && (filtroResp === 'todos' || (filtroResp === 'meus' ? n.resp === eu() : n.resp === filtroResp))
       && (!filtroOrigem || n.origem === filtroOrigem)
       && (!q || [n.titulo, W.nomeCliente(cliente(n.clienteId)), n.clienteNome, n.obs, n.prox].join(' ').toLowerCase().includes(q)));
     const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
@@ -41,6 +42,7 @@
         <select id="nr" class="inp" aria-label="Responsável"><option value="todos">Todos</option><option value="meus" ${filtroResp === 'meus' ? 'selected' : ''}>Só os meus</option>${pessoas().map(p => `<option ${filtroResp === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
         <select id="no" class="inp" aria-label="Origem"><option value="">Todas as origens</option>${W.CRM_ORIGENS.map(o => `<option ${filtroOrigem === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`}
       </div>
+      ${foraDoFunil && aba !== 'clientes' ? `<p class="note" style="padding:0 14px 10px">${fl.simulacoes.length} simulação(ões) e ${fl.alternativas.length} versão(ões) da mesma proposta não entram na conta. <button class="btn ghost sm" id="vsim">${verSim ? 'Esconder' : 'Mostrar'}</button></p>` : ''}
       <div id="crmCorpo"></div></div>`;
     const corpo = el.querySelector('#crmCorpo');
     ({ funil: () => funil(corpo, lista, hoje), lista: () => tabela(corpo, lista, hoje), painel: () => painel(corpo, ind), clientes: () => clientes(corpo) })[aba]();
@@ -48,6 +50,7 @@
     el.querySelectorAll('[data-aba]').forEach(b => b.onclick = () => { aba = b.dataset.aba; H.render(); });
     el.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => H.ir(b.dataset.ir));
     el.querySelector('[data-novo]').onclick = () => novoNegocio();
+    const vs = el.querySelector('#vsim'); if (vs) vs.onclick = () => { verSim = !verSim; H.render(); };
     const busc = (id, set) => { const i = el.querySelector(id); if (!i) return; i.addEventListener('input', () => { set(i.value); clearTimeout(i._t); i._t = setTimeout(() => { H.render(); const n = document.querySelector(id); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); }); };
     busc('#nq', v => busca = v); busc('#cq', v => buscaCli = v);
     const nr = el.querySelector('#nr'); if (nr) nr.onchange = () => { filtroResp = nr.value; H.render(); };
@@ -144,10 +147,11 @@
         <h3 class="h3" style="margin-top:14px">Negócios</h3><div class="list">${ns.map(n => { const f = W.faseMeta(W.faseDe(n)); return `<div class="row"><div><b>${esc(n.titulo || '—')}</b><br><small class="note">${esc(f.l)}${valores() && +n.valor ? ' · ' + W.fmtBRL(n.valor) : ''}</small></div><button class="btn sm" data-abrir="${esc(n._id)}">Abrir</button></div>`; }).join('') || '<p class="empty">Nenhum negócio.</p>'}</div>
         <h3 class="h3" style="margin-top:14px">Operações</h3><div class="list">${ops.map(o => `<div class="row"><div><b class="mono">${esc(o.id)}</b> ${esc(o.nome || '')}</div>${H.pillStatus(o.status)}</div>`).join('') || '<p class="empty">Nenhuma operação ainda.</p>'}</div></div>
       <div><h3 class="h3">Histórico de contato</h3><div class="tl box-b" style="padding:0">${hist.slice(0, 30).map(h => `<div class="ev"><span class="when">${W.dataBR(h.em)}</span><span class="rail"><i></i></span><div class="what"><b>${esc(h.tipo || 'Nota')}${h.neg ? ' · ' + esc(h.neg) : ''}</b><small>${esc(h.texto || '')}${h.por ? ' · ' + esc(h.por) : ''}</small></div></div>`).join('') || '<p class="empty">Sem contatos registrados.</p>'}</div></div></div>`,
-      `<button class="btn" data-x>Fechar</button><button class="btn" id="cneg">+ Negócio para este cliente</button><button class="btn blue" id="cedit">Editar cadastro</button>`);
+      `<button class="btn" data-x>Fechar</button>${H.fichaPerfilCliente ? '<button class="btn" id="cperf">Como tratar este cliente</button>' : ''}<button class="btn" id="cneg">+ Negócio para este cliente</button><button class="btn blue" id="cedit">Editar cadastro</button>`);
     m.querySelector('.modal').classList.add('larga');
     m.querySelectorAll('[data-abrir]').forEach(b => b.onclick = () => abrirNegocio(b.dataset.abrir));
     m.querySelector('#cedit').onclick = () => editarCliente(id);
+    const cp = m.querySelector('#cperf'); if (cp) cp.onclick = () => H.fichaPerfilCliente(id);
     m.querySelector('#cneg').onclick = () => novoNegocio({ clienteId: id });
   }
 

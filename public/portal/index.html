@@ -30,6 +30,36 @@ button{font:600 14px var(--f);background:var(--blue);color:#fff;border:0;border-
 .msg{padding:8px 0;border-bottom:1px solid var(--l)}.msg small{color:var(--m)}
 .err{background:#FDECEC;color:#9B1C1C;padding:14px 16px;border-radius:10px}
 .foot{color:var(--m);font-size:12px;text-align:center;margin-top:18px}
+/* Visão do cliente */
+body.cli{background:#EEF1F7;font-size:15.5px;line-height:1.55}
+body.cli header{background:#0A1330;border:0;padding-top:16px;padding-bottom:16px}
+body.cli header span{color:#B9C3DC}
+body.cli main{max-width:720px;padding-top:0}
+.hero{background:#0A1330;color:#fff;margin:0 -16px;padding:14px 16px 26px}
+.hero .op{color:#B9C3DC;font-size:14px}.hero h1{font-size:28px;line-height:1.15;margin:4px 0 8px;text-wrap:balance}
+.hero p{margin:0;color:#DCE3F2;max-width:52ch}
+.rail{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;margin:20px 0 10px}
+.rail i{height:6px;border-radius:3px;background:#2B3863}.rail .feito{background:#7C93D6}.rail .agora{background:#E0287C}
+.hero .prev{display:flex;justify-content:space-between;gap:12px;font-size:14px;color:#B9C3DC}.hero .prev b{color:#fff}
+.vez{background:#fff;border-radius:12px;padding:16px;margin:-10px 0 16px;box-shadow:0 6px 18px rgba(10,19,48,.10);position:relative}
+.vez h2,.sec h2{font-size:17px;margin:0 0 6px;color:#0A1330;letter-spacing:0;text-transform:none;border:0;padding:0}
+.vez .val{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.sec{background:#fff;border-radius:12px;padding:16px;margin-bottom:16px}
+.tl{list-style:none;margin:8px 0 0;padding:0}.tl li{display:grid;grid-template-columns:22px 1fr auto;gap:8px;padding:9px 0;align-items:start}
+.tl .p{width:12px;height:12px;border-radius:50%;background:#D5DBE8;margin:6px 0 0 3px}.tl .feito .p{background:#0046AD}.tl .agora .p{background:#CE0058;box-shadow:0 0 0 4px #FBE3EE}
+.tl .depois{color:#5B6475}.tl .agora b{color:#CE0058}.tl time{color:#5B6475;font-size:13.5px;white-space:nowrap}
+.nov{padding:12px 0;border-top:1px solid var(--l)}.nov:first-of-type{border:0}.nov time{color:#5B6475;font-size:13.5px}
+.fts{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:8px}.fts img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;display:block}
+.pc{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:10px 0;border-top:1px solid var(--l)}.pc:first-of-type{border:0}.pc small{color:#5B6475;font-size:13.5px}.pc .v{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.pc .s{text-align:right;font-size:13.5px}
+.q{border:0;margin:0 0 18px;padding:0}.q legend{font-weight:600;padding:0;margin-bottom:8px}
+.q label{display:flex;align-items:center;gap:10px;min-height:46px;padding:8px 12px;border:1px solid var(--l);border-radius:10px;margin-bottom:6px;cursor:pointer}
+.q input[type=radio],.q input[type=checkbox]{width:20px;height:20px;accent-color:#CE0058;flex:none}.q label:has(input:checked){border-color:#CE0058;background:#FEF5F9}
+.q.falta legend{color:#9B1C1C}
+body.cli button,.wa{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:10px 18px;border-radius:10px;background:#0046AD;color:#fff;text-decoration:none;font-weight:600}
+.wa{background:#0E7A4F}.acoes{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+body.cli textarea,body.cli .txt{font-size:16px}
+body.cli :focus-visible{outline:3px solid #7C93D6;outline-offset:2px}
 @media (max-width:560px){.row{grid-template-columns:1fr}}
 </style>
 </head>
@@ -49,8 +79,53 @@ button{font:600 14px var(--f);background:var(--blue);color:#fff;border:0;border-
     try {
       const r = await fetch('/api/portal/dados?t=' + encodeURIComponent(t)); const j = await r.json();
       if (!j.success) { c.innerHTML = `<div class="err">${esc(j.message || 'Link inválido.')}</div>`; return; }
-      desenhar(j.tipo, j.dados, j.expira);
+      if (j.tipo === 'cliente' && j.dados.visao) desenharCliente(j.dados, j.expira); else desenhar(j.tipo, j.dados, j.expira);
     } catch (e) { c.innerHTML = '<div class="err">Não foi possível carregar agora. Tente de novo em instantes.</div>'; }
+  }
+  /* ---------- Cliente: o que está acontecendo, o que ele precisa fazer e o que vem depois ---------- */
+  const WA = 'https://wa.me/5585920006271?text=';
+  function desenharCliente(d, expira) {
+    const v = d.visao, sec = (t, h) => `<section class="sec"><h2>${t}</h2>${h}</section>`;
+    document.body.classList.add('cli');
+    const img = document.querySelector('header img'); if (img) img.src = '/hub/logo-branca.png';
+    document.getElementById('tipo').textContent = 'Sua importação';
+    const vez = v.avaliacao && !v.avaliacao.respondida ? '' : v.suaVez
+      ? `<h2>Seu próximo passo</h2><div class="val">${brl(v.suaVez.valor)}</div><div>${esc(v.suaVez.titulo)}, previsão ${br(v.suaVez.data)}</div><small style="color:#5B6475">O valor segue a regra de câmbio do seu contrato. Confirme com a WindGate antes de pagar.</small>`
+      : `<h2>Nada para você fazer agora</h2><div>Estamos cuidando desta etapa. Quando precisarmos de você, aparece aqui.</div>`;
+    let h = `<div class="hero"><div class="op">${esc(v.op)}${v.produto ? ' · ' + esc(v.produto) : ''}</div><h1>${esc(v.agora.titulo)}</h1><p>${esc(v.agora.texto)}</p>
+      <div class="rail" role="img" aria-label="Etapa ${v.etapas.findIndex(e => e.k === v.etapaK) + 1} de ${v.etapas.length}">${v.etapas.map(e => `<i class="${e.sit}"></i>`).join('')}</div>
+      <div class="prev"><span>Etapa ${v.etapas.findIndex(e => e.k === v.etapaK) + 1} de ${v.etapas.length}</span>${v.previsaoChegada ? `<span>Chegada ao Brasil: <b>${br(v.previsaoChegada)}</b></span>` : ''}</div></div>`;
+    h += vez ? `<div class="vez">${vez}</div>` : '<div style="height:16px"></div>';
+    if (v.previsaoMudou) h += sec('A previsão mudou', `<p style="margin:0">Era ${br(v.previsaoMudou.de)}, agora é <b>${br(v.previsaoChegada)}</b>.${v.previsaoMudou.motivo ? ' ' + esc(v.previsaoMudou.motivo) : ''}</p>`);
+    if (v.avaliacao) h += v.avaliacao.respondida ? sec('Obrigado pela avaliação', '<p style="margin:0">Sua resposta já está com a nossa equipe.</p>') : sec('Como foi a sua importação?', `<p>São 8 perguntas rápidas. É o que usamos para melhorar a próxima.</p><form id="av">${v.avaliacao.perguntas.map(q => `<fieldset class="q" data-q="${q.k}"><legend>${esc(q.p)}</legend>${q.r.map(r => `<label><input type="radio" name="${q.k}" value="${r.k}">${esc(r.l)}</label>`).join('')}</fieldset>`).join('')}
+      <fieldset class="q"><legend>Quem você indicaria? (opcional)</legend><input class="txt" id="avi" maxlength="200" placeholder="Nome e telefone"></fieldset>
+      <fieldset class="q"><legend>O que mais devemos melhorar? (opcional)</legend><textarea id="avm" rows="3" maxlength="1000"></textarea></fieldset>
+      <fieldset class="q"><legend>O que você mais gostou? (opcional)</legend><textarea id="avg" rows="3" maxlength="1000"></textarea><label style="margin-top:8px"><input type="checkbox" id="avd">A WindGate pode publicar este elogio com meu nome</label></fieldset>
+      <button type="submit">Enviar avaliação</button> <span id="avok" role="status"></span></form>`);
+    if (v.novidades.length) h += sec('Novidades', v.novidades.map(n => `<div class="nov"><time>${br(n.em)}</time><div>${esc(n.texto)}</div>${n.fotos.length ? `<div class="fts">${n.fotos.map(f => `<a href="${esc(f)}" target="_blank" rel="noopener"><img src="${esc(f)}" alt="Foto da sua carga" loading="lazy"></a>`).join('')}</div>` : ''}</div>`).join(''));
+    h += sec('Caminho da sua carga', `<ol class="tl">${v.etapas.map(e => `<li class="${e.sit}"><span class="p"></span><span>${e.sit === 'agora' ? `<b>${esc(e.l)}</b>` : esc(e.l)}</span><time>${e.data ? br(e.data) : e.previsao ? 'previsto ' + br(e.previsao) : ''}</time></li>`).join('')}</ol>`);
+    if (v.viagem && (v.viagem.navio || v.viagem.conteineres.length || v.viagem.origem)) h += sec('Viagem', `<div class="grid">${[['Navio', v.viagem.navio], ['Saiu de', v.viagem.origem], ['Chega em', v.viagem.destino], ['Embarque', v.viagem.embarque ? br(v.viagem.embarque) : ''], ['Contêiner', v.viagem.conteineres.join(', ')]].filter(x => x[1]).map(([l, x]) => `<div><small style="color:#5B6475">${l}</small><br><b>${esc(x)}</b></div>`).join('')}</div>`);
+    const f = v.financeiro;
+    if (f.parcelas.length) h += sec('Pagamentos', `<p style="margin:0 0 6px">Pago ${brl(f.recebido)} de ${brl(f.total)}</p>${f.parcelas.map(p => `<div class="pc"><span>${esc(p.desc)}</span><span class="v">${brl(p.valor)}</span><small>${p.pago ? 'pago em ' : 'previsão '}${br(p.data)}</small><span class="s ${p.pago ? 'ok' : ''}">${p.pago ? 'Pago' : 'A pagar'}</span></div>`).join('')}`);
+    if (d.financeiro && d.financeiro.despesas && d.financeiro.despesas.some(x => x.pago)) h += sec('Despesas pagas por sua conta', d.financeiro.despesas.filter(x => x.pago).map(p => `<div class="pc"><span>${esc(p.desc)}</span><span class="v">${brl(p.valor)}</span><small>${br(p.data)}</small><span></span></div>`).join(''));
+    if (v.documentos.length) h += sec('Documentos', v.documentos.map(x => `<div class="pc"><span>${esc(x.nome)}</span><a href="${esc(x.link)}" target="_blank" rel="noopener">Abrir</a></div>`).join(''));
+    h += sec('Falar com a WindGate', `${(d.mensagens || []).slice(-6).map(m => `<div class="nov"><time>${br(m.em)} · ${m.de === 'cliente' ? 'você' : 'WindGate'}</time><div>${esc(m.texto || '')}</div></div>`).join('')}<label for="tx">Sua mensagem</label><textarea id="tx" rows="3" maxlength="2000"></textarea><div class="acoes"><button id="env" type="button">Enviar mensagem</button><a class="wa" target="_blank" rel="noopener" href="${WA + encodeURIComponent('Olá! Quero falar sobre a minha importação ' + v.op)}">Chamar no WhatsApp</a></div><p id="ok" role="status" class="ok"></p>`);
+    h += `<p class="foot">Link pessoal, válido até ${br(expira)}. Não compartilhe.<br>WindGate Importação &amp; Comércio</p>`;
+    c.innerHTML = h;
+    const post = async (rota, b) => { const r = await fetch(rota + '?t=' + encodeURIComponent(t), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); return r.json(); };
+    document.getElementById('env').onclick = async () => {
+      const ok = document.getElementById('ok'), tx = document.getElementById('tx').value.trim(); if (!tx) { ok.textContent = 'Escreva a mensagem antes de enviar.'; return; }
+      try { const j = await post('/api/portal/mensagem', { acao: 'mensagem', texto: tx }); ok.textContent = j.success ? 'Mensagem enviada. Respondemos no próximo dia útil.' : j.message || 'Não enviou. Tente de novo.'; if (j.success) document.getElementById('tx').value = ''; } catch (e) { ok.textContent = 'Sem conexão. Tente de novo.'; }
+    };
+    const av = document.getElementById('av');
+    if (av) av.onsubmit = async e => { e.preventDefault();
+      const respostas = {}; av.querySelectorAll('[data-q]').forEach(q => { const x = q.querySelector('input:checked'); if (x) respostas[q.dataset.q] = x.value; });
+      const ok = document.getElementById('avok'), val = i => document.getElementById(i).value;
+      try { const j = await post('/api/portal/avaliacao', { respostas, melhorar: val('avm'), gostou: val('avg'), indicado: val('avi'), depoimento: document.getElementById('avd').checked });
+        if (j.success) { carregar(); window.scrollTo(0, 0); return; }
+        ok.textContent = j.message || 'Não enviou. Tente de novo.'; av.querySelectorAll('[data-q]').forEach(q => q.classList.toggle('falta', (j.faltam || []).includes(q.dataset.q)));
+        const p = av.querySelector('.falta'); if (p) p.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch (x) { ok.textContent = 'Sem conexão. Tente de novo.'; } };
   }
   function desenhar(tipo, d, expira) {
     const en = tipo === 'fornecedor';

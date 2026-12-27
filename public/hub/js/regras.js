@@ -16,7 +16,7 @@
   /* ---------- Protocolo de sincronização (idêntico ao sistema atual) ---------- */
 
   const COLECOES_SYNC = ['ops', 'docs', 'fin', 'finRec', 'fretes', 'fornecedores', 'qindex', 'agendaTasks',
-    'crm', 'crmDocs', 'crmOps', 'parceiros', 'opStatusHist', 'hubRecados', 'hubPedidos', 'hubErros', 'hubNotas', 'hubExtratos', 'hubFornecedores', 'hubReunioes', 'hubRH', 'hubCambio', 'hubContratos', 'hubCompliance', 'hubNFe', 'hubComprovantes', 'propostaLinks', 'propostaAberturas'];
+    'crm', 'crmDocs', 'crmOps', 'parceiros', 'opStatusHist', 'hubRecados', 'hubPedidos', 'hubErros', 'hubNotas', 'hubExtratos', 'hubFornecedores', 'hubReunioes', 'hubRH', 'hubCambio', 'hubContratos', 'hubCompliance', 'hubNFe', 'hubComprovantes', 'propostaLinks', 'propostaAberturas', 'hubAvaliacoes', 'hubRadar', 'hubMetasFin'];
 
   function novoId() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
@@ -776,7 +776,7 @@
     { k: 'perdido', l: 'Perdido', legado: 'Perdido', prob: 0, sla: null, c: '#8A94AD' }
   ];
   const CRM_ABERTAS = ['lead', 'qualificacao', 'cotacao', 'proposta', 'negociacao'];
-  const CRM_ORIGENS = ['WhatsApp', 'Instagram', 'Indicação', 'Cliente da casa', 'Site', 'Feira / evento', 'Prospecção ativa', 'Outro'];
+  const CRM_ORIGENS = ['WhatsApp', 'Instagram', 'Indicação', 'Cliente da casa', 'Site', 'Feira / evento', 'Prospecção ativa', 'Tráfego pago', 'Rede do Valdir', 'Logcomex', 'Outro'];
   const CRM_MOTIVOS_PERDA = ['Preço', 'Prazo de entrega', 'Fechou com concorrente', 'Desistiu da compra', 'Sem retorno do cliente', 'Não qualificado (sem CNPJ / volume)', 'Produto inviável', 'Outro'];
   const CRM_ATIVIDADES = ['WhatsApp', 'Ligação', 'E-mail', 'Reunião', 'Nota'];
   const DE_LEGADO = { 'Novo contato': 'lead', 'Cotando': 'cotacao', 'Proposta enviada': 'proposta', 'Negociação': 'negociacao', 'Fechado': 'ganho', 'Perdido': 'perdido' };

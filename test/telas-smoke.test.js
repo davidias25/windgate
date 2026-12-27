@@ -33,7 +33,7 @@ function carregar(arquivos, db, usuario) {
     document: { createElement: () => elemento(''), querySelector: () => elemento(''), body: elemento(''), activeElement: null, addEventListener() {} },
     navigator: { clipboard: { writeText: async () => {} } }, localStorage: { getItem: () => null, setItem() {} }, fetch: async () => ({ ok: false, json: async () => ({}) }) };
   ctx.window = ctx; ctx.self = ctx; vm.createContext(ctx);
-  ['regras.js', 'comex.js', 'cotacao-regras.js', 'cambio-regras.js', 'contrato-regras.js', 'fin-regras.js', 'agenda-regras.js', 'tarefas-auto.js', 'equipe-regras.js', 'torre-regras.js'].forEach(f => {
+  ['regras.js', 'comex.js', 'cotacao-regras.js', 'cambio-regras.js', 'contrato-regras.js', 'fin-regras.js', 'agenda-regras.js', 'tarefas-auto.js', 'equipe-regras.js', 'torre-regras.js', 'evolucao-regras.js'].forEach(f => {
     const p = path.join(JS, f); if (fs.existsSync(p)) vm.runInContext(fs.readFileSync(p, 'utf8'), ctx, { filename: f });
   });
   const W = ctx.WG; W.prepararBanco && W.prepararBanco(db);
