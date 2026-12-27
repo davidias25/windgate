@@ -143,6 +143,7 @@ fs.writeFileSync(TMP, JSON.stringify({
       const j = JSON.parse(b || '{}'); if (j.instancia !== 'samir') { res.statusCode = 400; return res.end('{}'); }
       rota = j.caminho + '/' + j.instancia; evo.viaN8n = (evo.viaN8n || 0) + 1;
     } else if (req.headers.apikey !== 'k') { res.statusCode = 401; return res.end('{}'); }
+    if (/getBase64FromMediaMessage/.test(rota)) { const q = JSON.parse(b || '{}'); const msg = (q.corpo || q).message || {}; return res.end(JSON.stringify(msg.key && msg.key.id === 'M1' ? { base64: require('./pdf-teste').pdfTexto(['PI HW-26 deposit USD 3,936.00']).toString('base64'), mimetype: 'application/pdf', fileName: 'PI.pdf' } : msg.key && msg.key.id === 'M3' ? { base64: Buffer.from('OggS-audio-do-lucas').toString('base64'), mimetype: 'audio/ogg; codecs=opus' } : {})); }
     if (/findChats/.test(rota)) return res.end(JSON.stringify([
       { remoteJid: '5585999991111@s.whatsapp.net', pushName: 'Construtora X', lastMessage: { key: { fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } } },
       { remoteJid: '8613800000000@s.whatsapp.net', pushName: 'Stella', lastMessage: { key: { fromMe: false }, messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Production done' } } },
@@ -151,7 +152,7 @@ fs.writeFileSync(TMP, JSON.stringify({
       { remoteJid: '9002@g.us', name: 'Família', lastMessage: { key: { fromMe: false }, pushName: 'Tia', messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Bom dia' } } },
       { remoteJid: '9003@g.us', name: 'Villa Odara - Financeiro', lastMessage: { key: { fromMe: false }, pushName: 'Renata', messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Conserto portas' } } },
       { remoteJid: '1203@g.us', name: 'OP20 - Windgate x Lugong', lastMessage: { key: { fromMe: false }, pushName: 'Beira', messageTimestamp: agoraS - 5 * 3600, message: { imageMessage: { caption: 'packing' } } } }]));
-    if (/findMessages/.test(rota)) return res.end(JSON.stringify({ messages: { records: [{ key: { id: 'M2', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } }, { key: { id: 'M1', fromMe: true }, messageTimestamp: agoraS - 9000, message: { documentMessage: { fileName: 'PI.pdf', mimetype: 'application/pdf' } } }] } }));
+    if (/findMessages/.test(rota)) return res.end(JSON.stringify({ messages: { records: [{ key: { id: 'M2', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } }, { key: { id: 'M1', fromMe: true }, messageTimestamp: agoraS - 9000, message: { documentMessage: { fileName: 'PI.pdf', mimetype: 'application/pdf' } } }, { key: { id: 'M3', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 3600, message: { audioMessage: { seconds: 7, ptt: true } } }] } }));
     res.end('{}'); }); }).listen(0);
   process.env.EVOLUTION_KEY = 'k'; process.env.EVOLUTION_URL = 'http://127.0.0.1:' + evo.address().port;
   const wc = await call('whatsapp_conversas', { horas: 24 });
@@ -166,7 +167,22 @@ fs.writeFileSync(TMP, JSON.stringify({
   ok(sr.porTipo.clientes.length === 2 && sr.porTipo.fornecedores.length === 1 && !sr.porTipo.equipe && !sr.porTipo['outros grupos'], 'sem resposta separado por tipo (o que o Samir respondeu e os grupos pessoais ficam fora)');
   ok(tipoDe('Lucas Andrade') === 'cliente' && tipoDe('Villa Odara - Financeiro') === 'grupo' && tipoDe('Família') === 'grupo', 'contato @lid reconhecido pelo nome do CRM; grupo da Villa não é da equipe');
   const wl = await call('whatsapp_ler', { conversa: 'construtora' });
-  ok(wl.mensagens.length === 2 && wl.mensagens[0].anexo.tipo === 'documento' && wl.mensagens[1].de === 'Lucas', 'lê a conversa pelo nome, em ordem, com os anexos');
+  ok(wl.mensagens.length === 3 && wl.mensagens[0].anexo.tipo === 'documento' && wl.mensagens[1].de === 'Lucas' && /GROQ_API_KEY/.test(wl.avisoAudio || ''), 'lê a conversa pelo nome, em ordem, com os anexos; sem chave avisa que o áudio não foi transcrito');
+  const groq = require('http').createServer((req, res) => { let b = ''; req.on('data', d => b += d); req.on('end', () => { groq.n = (groq.n || 0) + 1; groq.auth = req.headers.authorization; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ text: 'Samir, o contrato chega amanhã.', duration: 7 })); }); }).listen(0);
+  process.env.GROQ_API_KEY = 'gsk-teste'; process.env.TRANSCRICAO_URL = 'http://127.0.0.1:' + groq.address().port + '/v1/audio/transcriptions';
+  const wl2 = await call('whatsapp_ler', { conversa: 'construtora' });
+  ok(wl2.mensagens[2].transcricao === 'Samir, o contrato chega amanhã.' && groq.auth === 'Bearer gsk-teste' && !wl2.avisoAudio, 'com a chave, o áudio já vem transcrito na leitura da conversa');
+  const wa3 = await call('whatsapp_anexo', { conversa: 'construtora', id: 'M3' });
+  ok(wa3.transcricao === 'Samir, o contrato chega amanhã.' && wa3.duracaoSeg === 7 && groq.n === 1, 'whatsapp_anexo de áudio devolve a transcrição (sem pagar de novo o mesmo áudio)');
+  const pinfo = await call('pdf_editar', { fontes: [{ whatsapp: { conversa: 'construtora', id: 'M1' } }] });
+  ok(pinfo.paginas === 1 && /210 x 297/.test(pinfo.tamanho || ''), 'pdf_editar sem operações: tamanho da página do PDF do WhatsApp');
+  const ped = await rpc('tools/call', { name: 'pdf_editar', arguments: { fontes: [{ whatsapp: { conversa: 'construtora', id: 'M1' } }], operacoes: [{ acao: 'marca_dagua', texto: 'CÓPIA' }] } });
+  ok(ped.result.isError && /Storage do Hub/.test(ped.result.content[0].text), 'pdf_editar sem Storage: avisa em vez de quebrar');
+  const ped2 = await rpc('tools/call', { name: 'pdf_editar', arguments: { fontes: [{ link: 'ftp://x' }] } });
+  ok(ped2.result.isError && /Informe de onde vem/.test(ped2.result.content[0].text), 'fonte inválida: erro claro');
+  delete process.env.GROQ_API_KEY; delete process.env.TRANSCRICAO_URL; groq.close();
+  const wx = await call('whatsapp_anexo', { conversa: 'construtora', id: 'M1' });
+  ok(/USD 3,936\.00/.test(wx.texto || '') && wx.paginas === 1, 'anexo PDF do WhatsApp vira texto sem a chave da API');
   delete process.env.EVOLUTION_KEY; const tokAntes = process.env.WINDGATE_CLAUDE_TOKEN;
   process.env.WINDGATE_CLAUDE_TOKEN = tokAntes || 'tok-servico'; process.env.EVOLUTION_URL = 'http://127.0.0.1:' + evo.address().port + '/webhook/evo';
   const wn = await call('whatsapp_conversas', { horas: 24 });
