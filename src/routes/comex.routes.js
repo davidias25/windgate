@@ -10,6 +10,7 @@ const cambio = require('../services/cambio.service');
 const shipsgo = require('../services/shipsgo.service');
 const bancos = require('../services/bancos.service');
 const portal = require('../services/portal.service');
+const EV = require('../../public/hub/js/evolucao-regras.js');
 const mcp = require('../services/mcp.service');
 
 module.exports = function registrar(app, ctx) {
@@ -118,7 +119,12 @@ module.exports = function registrar(app, ctx) {
     const p = perfilReq(req);
     if (!podeOperar(req) && p !== 'documentos') return res.status(403).json({ success: false, message: 'Sem permissão.' });
     const b = req.body || {};
-    try { const t = portal.gerar(String(b.op || ''), String(b.tipo || ''), +b.dias || 60); res.json({ success: true, token: t, caminho: '/portal/?t=' + t }); }
+    try {
+      await pronto(); const o = (db().ops || []).find(x => x && x.id === String(b.op || '')), tipo = String(b.tipo || '');
+      let versao = +(((o || {}).portalVersao || {})[tipo]) || 1;
+      if (o && b.renovar === true) { versao++; await gravarParcial({ ops: [Object.assign({}, o, { portalVersao: Object.assign({}, o.portalVersao, { [tipo]: versao }) })] }); }
+      const t = portal.gerar(String(b.op || ''), tipo, +b.dias || 0, 0, versao); res.json({ success: true, token: t, caminho: '/portal/?t=' + t });
+    }
     catch (e) { res.status(400).json({ success: false, message: e.message }); }
   });
   app.get('/api/portal/dados', async (req, res) => {
@@ -134,12 +140,31 @@ module.exports = function registrar(app, ctx) {
     if (!texto && acao === 'mensagem') return res.status(400).json({ success: false, message: 'Escreva a mensagem.' });
     await pronto(); const o = (db().ops || []).find(x => x && (x.id === a.op || (x.codigosAnteriores || []).includes(a.op))); if (!o) return res.status(404).json({ success: false });
     const ev = { id: Date.now().toString(36), de: a.tipo, acao, texto, data: String(b.data || '').slice(0, 10), em: new Date().toISOString() };
+    if (!portal.versaoVale(o, a)) return res.status(401).json({ success: false, message: 'Este link foi trocado. Peça o novo à WindGate.' });
     const n = Object.assign({}, o, { portalEventos: (o.portalEventos || []).concat([ev]).slice(-200) });
     if (a.tipo === 'fornecedor' && acao === 'producao-pronta' && ev.data) n.prontidao = ev.data;
     if (a.tipo === 'fornecedor' && acao === 'embarque-confirmado' && ev.data) n.embarque = ev.data;
     if (a.tipo === 'despachante' && acao === 'duimp-registrada' && texto) n.duimp = texto.slice(0, 30);
     if (a.tipo === 'despachante' && acao === 'canal' && texto) n.canal = texto.slice(0, 20);
     await gravarParcial({ ops: [n], hubRecados: [{ _id: 'portal-' + o.id + '-' + ev.id, para: 'todos', por: 'Portal · ' + a.tipo, prio: 'alta', feito: {}, texto: `${o.id} · ${a.tipo}: ${acao === 'mensagem' ? texto.slice(0, 140) : acao.replace(/-/g, ' ') + (ev.data ? ' ' + ev.data.split('-').reverse().join('/') : '') + (texto && acao !== 'mensagem' ? ' · ' + texto.slice(0, 80) : '')}`, em: ev.em }] });
+    res.json({ success: true });
+  });
+
+  /* Avaliação da importação: o cliente responde pelo link dele, depois da entrega. A nota é calculada aqui e nunca volta para ele. */
+  app.post('/api/portal/avaliacao', async (req, res) => {
+    const a = portal.ler(req.query.t); if (!a || a.tipo !== 'cliente') return res.status(401).json({ success: false, message: 'Link inválido ou expirado.' });
+    await pronto(); const o = (db().ops || []).find(x => x && (x.id === a.op || (x.codigosAnteriores || []).includes(a.op)));
+    if (!o || !portal.versaoVale(o, a)) return res.status(404).json({ success: false, message: 'Operação não encontrada.' });
+    if (!['entregue', 'concluida'].includes(o.status)) return res.status(409).json({ success: false, message: 'A avaliação abre depois da entrega.' });
+    if ((db().hubAvaliacoes || []).some(x => x && x.op === o.id)) return res.status(409).json({ success: false, message: 'Você já respondeu. Obrigado!' });
+    const l = EV.lerAvaliacao(req.body); if (l.faltam.length) return res.status(400).json({ success: false, message: 'Responda todas as perguntas para enviar.', faltam: l.faltam });
+    const em = new Date().toISOString(), n = EV.notaAvaliacao(l.respostas), prazo = em.slice(0, 10), novo = [];
+    const tarefa = (t, prio) => novo.push({ _id: 'av-' + o.id + '-' + novo.length, t, resp: 'Ívina', prazo, prio, status: 'aberta', por: 'Portal do cliente', criadoEm: em, op: o.id });
+    if (n.faixa === 'recuperar') tarefa(`${o.id} · ligar hoje para ${o.cliente || 'o cliente'}: a avaliação mostrou um problema`, 'alta');
+    if (l.respostas.indica === 'sim' || l.indicado) tarefa(`${o.id} · ${o.cliente || 'cliente'} aceitou indicar alguém${l.indicado ? ': ' + l.indicado : ''}`, 'alta');
+    if (['3m', '6m'].includes(l.respostas.recompra)) tarefa(`${o.id} · ${o.cliente || 'cliente'} quer importar de novo ${l.respostas.recompra === '3m' ? 'em até 3 meses' : 'em até 6 meses'}: abrir negócio`, 'media');
+    await gravarParcial({ hubAvaliacoes: [{ _id: 'av-' + o.id, op: o.id, cliente: o.cliente || '', clienteId: o.clienteId || '', respostas: l.respostas, melhorar: l.melhorar, gostou: l.gostou, indicado: l.indicado, depoimento: l.depoimento, em }], agendaTasks: novo,
+      hubRecados: [{ _id: 'av-rec-' + o.id, para: 'samir', por: 'Portal do cliente', prio: n.faixa === 'recuperar' ? 'alta' : 'normal', feito: {}, texto: `${o.id} · ${o.cliente || 'cliente'} avaliou a importação: ${n.faixa} (${n.nota}/100)`, em }] });
     res.json({ success: true });
   });
 
