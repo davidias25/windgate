@@ -1118,6 +1118,10 @@ if (require.main === module) {
   setTimeout(tarefasComAviso, 60 * 1000);
   setInterval(tarefasComAviso, 60 * 60 * 1000);
   setInterval(conferirComAviso, 24 * 60 * 60 * 1000);
+  // Instagram: a chave da Meta vence em 60 dias; confere 2x por dia e renova uma vez por semana.
+  const renovarInstagram = () => require('./services/instagram.service').renovar().then(r => { if (r && r.erro) console.warn('⚠️ Instagram:', r.erro); }).catch(() => console.warn('⚠️ Instagram: falha ao renovar a chave'));
+  setTimeout(renovarInstagram, 3 * 60 * 1000);
+  setInterval(renovarInstagram, 12 * 60 * 60 * 1000);
   app.listen(PORT, () => {
     console.log(`===================================================`);
     console.log(`🚀 Servidor WindGate API rodando na porta ${PORT}`);
