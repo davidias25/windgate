@@ -115,7 +115,7 @@ function executar(nome, args, db, W, hoje) {
 /** Regras que todo agente recebe ao conectar (vale para os atuais e para os que forem criados). */
 const INSTRUCOES = [
   'Conector do Hub WindGate. Use SEMPRE estas ferramentas para o WhatsApp do Samir, o e-mail samir@windgate.com.br e o Hub: tudo passa pelo servidor, sem login, PIN ou QR Code.',
-  'WhatsApp: whatsapp_conversas, whatsapp_ler, whatsapp_anexo, whatsapp_sem_resposta e whatsapp_enviar. Não abra o WhatsApp Web e não peça QR Code. Antes de panorama ou pendências, chame whatsapp_status; se não estiver ok, diga desde quando faltam mensagens e siga com o resto.',
+  'WhatsApp: whatsapp_conversas, whatsapp_ler, whatsapp_anexo, whatsapp_sem_resposta, whatsapp_enviar e whatsapp_apagar (apagar para todos). Não abra o WhatsApp Web e não peça QR Code. Antes de panorama ou pendências, chame whatsapp_status; se não estiver ok, diga desde quando faltam mensagens e siga com o resto.',
   'E-mail: emails_recentes, email_ler, email_anexo, email_enviar e email_responder. Não abra o webmail no navegador.',
   'Hub: use as ferramentas de operações, financeiro, CRM, cotações e documentos. Não abra a tela com PIN.',
   'Instagram da WindGate: instagram_status, instagram_sem_resposta, instagram_ler, instagram_responder, instagram_comentarios e instagram_responder_comentario. Não abra o Instagram no navegador nem peça login. Leads podem ser respondidos sem perguntar ao Samir, mas preço, valor, desconto e condição de pagamento só com o ok dele.',

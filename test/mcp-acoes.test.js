@@ -145,6 +145,7 @@ fs.writeFileSync(TMP, JSON.stringify({
     } else if (req.headers.apikey !== 'k') { res.statusCode = 401; return res.end('{}'); }
     if (/getBase64FromMediaMessage/.test(rota)) { const q = JSON.parse(b || '{}'); const msg = (q.corpo || q).message || {}; return res.end(JSON.stringify(msg.key && msg.key.id === 'M1' ? { base64: require('./pdf-teste').pdfTexto(['PI HW-26 deposit USD 3,936.00']).toString('base64'), mimetype: 'application/pdf', fileName: 'PI.pdf' } : msg.key && msg.key.id === 'M3' ? { base64: Buffer.from('OggS-audio-do-lucas').toString('base64'), mimetype: 'audio/ogg; codecs=opus' } : {})); }
     if (/\/message\/send/.test(rota)) { if (evo.bloqueia) { res.statusCode = 403; return res.end('{"message":"só leitura"}'); } const q = JSON.parse(b || '{}'); evo.envios = (evo.envios || []).concat({ rota, corpo: q.corpo || q }); return res.end(JSON.stringify({ key: { id: 'ENV1' } })); }
+    if (/deleteMessageForEveryone/.test(rota)) { const q = JSON.parse(b || '{}'); if (evo.bloqueia || (q.caminho ? q.metodo : req.method) !== 'DELETE') { res.statusCode = 403; return res.end('{}'); } evo.apagadas = (evo.apagadas || []).concat(q.corpo || q); return res.end('{}'); }
     if (/findChats/.test(rota)) return res.end(JSON.stringify([
       { remoteJid: '5585999991111@s.whatsapp.net', pushName: 'Construtora X', lastMessage: { key: { fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } } },
       { remoteJid: '8613800000000@s.whatsapp.net', pushName: 'Stella', lastMessage: { key: { fromMe: false }, messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Production done' } } },
@@ -153,7 +154,7 @@ fs.writeFileSync(TMP, JSON.stringify({
       { remoteJid: '9002@g.us', name: 'Família', lastMessage: { key: { fromMe: false }, pushName: 'Tia', messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Bom dia' } } },
       { remoteJid: '9003@g.us', name: 'Villa Odara - Financeiro', lastMessage: { key: { fromMe: false }, pushName: 'Renata', messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Conserto portas' } } },
       { remoteJid: '1203@g.us', name: 'OP20 - Windgate x Lugong', lastMessage: { key: { fromMe: false }, pushName: 'Beira', messageTimestamp: agoraS - 5 * 3600, message: { imageMessage: { caption: 'packing' } } } }]));
-    if (/findMessages/.test(rota)) return res.end(JSON.stringify({ messages: { records: [{ key: { id: 'M2', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } }, { key: { id: 'M1', fromMe: true }, messageTimestamp: agoraS - 9000, message: { documentMessage: { fileName: 'PI.pdf', mimetype: 'application/pdf' } } }, { key: { id: 'M3', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 3600, message: { audioMessage: { seconds: 7, ptt: true } } }] } }));
+    if (/findMessages/.test(rota)) return res.end(JSON.stringify({ messages: { records: [...(/8613800000000/.test(b) ? [{ key: { id: 'ENV1', fromMe: true }, messageTimestamp: agoraS - 60, message: { conversation: 'Hi Stella' } }, { key: { id: 'VELHA', fromMe: true }, messageTimestamp: agoraS - 80 * 3600, message: { conversation: 'antiga' } }] : []), { key: { id: 'M2', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } }, { key: { id: 'M1', fromMe: true }, messageTimestamp: agoraS - 9000, message: { documentMessage: { fileName: 'PI.pdf', mimetype: 'application/pdf' } } }, { key: { id: 'M3', fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 3600, message: { audioMessage: { seconds: 7, ptt: true } } }] } }));
     res.end('{}'); }); }).listen(0);
   process.env.EVOLUTION_KEY = 'k'; process.env.EVOLUTION_URL = 'http://127.0.0.1:' + evo.address().port;
   const wc = await call('whatsapp_conversas', { horas: 24 });
@@ -195,6 +196,13 @@ fs.writeFileSync(TMP, JSON.stringify({
   ok(ev.e && evo.envios.length === 1, 'a mesma mensagem não vai duas vezes');
   ev = await env({ conversa: '8613800000000@s.whatsapp.net', texto: 'PI', arquivo: { whatsapp: { conversa: 'construtora', id: 'M1' } }, aprovadoPeloSamir: true });
   ok(!ev.e && /sendMedia/.test(evo.envios[1].rota) && evo.envios[1].corpo.fileName === 'PI.pdf' && evo.envios[1].corpo.mediatype === 'document', 'envia arquivo PDF com legenda');
+  const apg = async a => { const r = await rpc('tools/call', { name: 'whatsapp_apagar', arguments: Object.assign({ conversa: '8613800000000@s.whatsapp.net', motivo: 'enviada errada' }, a) }); return { e: !!r.result.isError, t: r.result.content[0].text }; };
+  let apg1 = await apg({ id: 'M2', pedidoDoSamir: true }); ok(apg1.e && /outra pessoa/.test(apg1.t) && !evo.apagadas, 'não apaga mensagem da outra pessoa');
+  apg1 = await apg({ id: 'M1' }); ok(apg1.e && /Samir pediu/.test(apg1.t) && !evo.apagadas, 'mensagem do próprio Samir: só apaga quando ele pede');
+  apg1 = await apg({ id: 'VELHA', pedidoDoSamir: true }); ok(apg1.e && /60 h/.test(apg1.t) && !evo.apagadas, 'mensagem antiga: avisa que o prazo passou');
+  evo.bloqueia = true; apg1 = await apg({ id: 'ENV1' }); ok(apg1.e && /ainda não foi liberado/.test(apg1.t), 'ponte sem o apagar liberado: avisa'); evo.bloqueia = false;
+  apg1 = await apg({ id: 'ENV1' }); ok(!apg1.e && evo.apagadas.length === 1 && evo.apagadas[0].id === 'ENV1' && evo.apagadas[0].fromMe === true && evo.apagadas[0].remoteJid === '8613800000000@s.whatsapp.net', 'mensagem mandada pelo agente: apaga para todos');
+  apg1 = await apg({ id: 'M1', pedidoDoSamir: true }); ok(!apg1.e && evo.apagadas.length === 2, 'mensagem do Samir, a pedido dele: apaga');
   const WS = require('../src/services/whatsapp.service');
   const rep = { messageTimestamp: 5, message: { conversation: 'oi' } };
   ok(WS.semRepetir([{ ...rep, key: { id: 'a' } }, { ...rep, key: { id: 'b' } }, { messageTimestamp: 5, key: { id: 'c' }, message: { imageMessage: {} } }, { messageTimestamp: 5, key: { id: 'd' }, message: { imageMessage: {} } }]).length === 3, 'mensagem repetida aparece uma vez; duas fotos do mesmo segundo continuam');

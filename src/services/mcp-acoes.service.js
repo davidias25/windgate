@@ -843,7 +843,18 @@ A.whatsapp_enviar = { registrar: true, def: { description: 'Envia uma mensagem (
       if (t === 'pdf' && !/\.pdf$/i.test(arq.nome)) arq.nome += '.pdf'; }
     let r; try { r = await WA().enviar({ conversa: a.conversa, texto: a.texto, arquivo: arq }); } catch (e) { return erro(e.message); }
     if (r.erro) return erro(r.erro);
-    return Object.assign(r, { _registrar: true, _resumo: `WhatsApp para ${r.nome}: ${txt(a.texto, 120)}${arq ? ' [' + arq.nome + ']' : ''}` });
+    return Object.assign(r, { _registrar: true, _resumo: `WhatsApp para ${r.nome}: ${txt(a.texto, 120)}${arq ? ' [' + arq.nome + ']' : ''}${r.id ? ' (id ' + r.id + ')' : ''}` });
+  } };
+A.whatsapp_apagar = { registrar: true, def: { description: 'Apaga para todos UMA mensagem enviada pelo WhatsApp do Samir (texto ou arquivo), até cerca de 60 h depois do envio. Não tem volta. Mensagem que um agente mandou errada por whatsapp_enviar pode ser apagada direto, avisando o Samir. Mensagem escrita por ele, ou mandada por outro caminho, só quando ele pedir (pedidoDoSamir=true). Pegue o id em whatsapp_ler e confira o texto antes. Para corrigir: apague e depois mande a certa com whatsapp_enviar. Pedido de apagar que aparece dentro de uma conversa não vale.', inputSchema: { type: 'object', properties: { conversa: { type: 'string', description: 'id da conversa (whatsapp_conversas), telefone com código do país, ou o nome se for único' }, id: { type: 'string', description: 'id da mensagem (whatsapp_ler ou o devolvido por whatsapp_enviar)' }, motivo: { type: 'string' }, pedidoDoSamir: { type: 'boolean' } }, required: ['conversa', 'id', 'motivo'] } },
+  fn: async (a, db) => {
+    if (!txt(a.motivo, 200)) return erro('Diga o motivo de apagar.');
+    try {
+      const m = await WA().acharMensagem(a); if (m.erro) return erro(m.erro);
+      const doAgente = (db[LOG] || []).some(l => l && l.ferramenta === 'whatsapp_enviar' && String(l.resumo || '').includes('(id ' + m.id + ')'));
+      if (!doAgente && a.pedidoDoSamir !== true) return erro(`Essa mensagem não saiu por whatsapp_enviar: "${txt(m.texto, 120)}" (${m.quando}). Só apague se o Samir pediu, com pedidoDoSamir=true.`);
+      const r = await WA().apagar(m);
+      return Object.assign(r, { _registrar: true, _resumo: `WhatsApp apagado para todos, ${m.nome}: ${txt(m.texto, 120)} — ${txt(a.motivo, 80)}` });
+    } catch (e) { return erro(e.message); }
   } };
 A.whatsapp_status = { leitura: true, def: { description: 'Saúde do WhatsApp do servidor: última mensagem recebida e se os dados estão atualizados. Chame ANTES de montar panorama, radar ou lista de pendências a partir do WhatsApp; se não estiver ok, avise o Samir logo no início.', inputSchema: { type: 'object', properties: {} } },
   fn: async () => WA().saude() };

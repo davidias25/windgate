@@ -13,17 +13,19 @@ const base = () => String(process.env.EVOLUTION_URL || URL_PADRAO).replace(/\/+$
 const inst = () => process.env.EVOLUTION_INSTANCIA || 'samir';
 const viaN8n = () => /\/webhook(-test)?\//.test(base());
 const configurado = () => viaN8n() ? !!process.env.WINDGATE_CLAUDE_TOKEN : !!process.env.EVOLUTION_KEY;
-const H = 3600 * 1000;
+const H = 3600 * 1000, APAGAR = '/chat/deleteMessageForEveryone';
 
-async function api(caminho, corpo, ms) {
+async function api(caminho, corpo, ms, metodo) {
+  metodo = metodo || 'POST';
   if (!configurado()) throw new Error(viaN8n() ? 'WhatsApp não configurado: falta WINDGATE_CLAUDE_TOKEN no Render.' : 'WhatsApp não configurado: falta EVOLUTION_KEY no Render.');
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms || 120000);
   try {
     const r = viaN8n()
-      ? await fetch(base(), { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.WINDGATE_CLAUDE_TOKEN }, body: JSON.stringify({ caminho, instancia: inst(), corpo: corpo || {} }), signal: ctl.signal })
-      : await fetch(`${base()}${caminho}/${inst()}`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: process.env.EVOLUTION_KEY }, body: JSON.stringify(corpo || {}), signal: ctl.signal });
+      ? await fetch(base(), { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.WINDGATE_CLAUDE_TOKEN }, body: JSON.stringify(Object.assign({ caminho, instancia: inst(), corpo: corpo || {} }, metodo === 'POST' ? {} : { metodo })), signal: ctl.signal })
+      : await fetch(`${base()}${caminho}/${inst()}`, { method: metodo, headers: { 'content-type': 'application/json', apikey: process.env.EVOLUTION_KEY }, body: JSON.stringify(corpo || {}), signal: ctl.signal });
     const j = await r.json().catch(() => null);
     if (r.status === 403 && /^\/message\//.test(caminho)) throw new Error('O envio de WhatsApp pelo servidor ainda não foi liberado na ponte do n8n. NÃO abra o WhatsApp Web: mostre o texto pronto ao Samir e avise que falta liberar o envio.');
+    if (r.status === 403 && caminho === APAGAR) throw new Error('O "apagar para todos" ainda não foi liberado na ponte do n8n; a mensagem continua na conversa. NÃO abra o WhatsApp Web: avise o Samir, que pode apagar pelo celular dele.');
     if (!r.ok) throw new Error(`WhatsApp respondeu ${r.status}${j && j.message ? ': ' + JSON.stringify(j.message).slice(0, 200) : ''}`);
     return j;
   } finally { clearTimeout(t); }
@@ -115,7 +117,7 @@ async function ler(a) {
   const c = await acharConversa(a); if (!c) return { erro: 'Conversa não encontrada: passe o nome do contato/grupo ou o id (…@s.whatsapp.net / …@g.us).' };
   const recs = lista(await api('/chat/findMessages', { where: { key: { remoteJid: c.jid } }, page: 1, offset: Math.min(+a.limite || 40, 150) }));
   const msgs = semRepetir(recs.filter(x => x && x.key)).sort((x, y) => Number(x.messageTimestamp) - Number(y.messageTimestamp)).map(x => {
-    const k = conteudo(x);
+    const k = x.key.deleted ? { texto: '[mensagem apagada para todos]', anexo: null } : conteudo(x);
     return { id: x.key.id, quando: quando(x.messageTimestamp), de: x.key.fromMe ? 'Samir' : (x.pushName || 'o outro lado'), texto: k.texto, anexo: k.anexo };
   }).filter(m => m.texto || m.anexo);
   return { conversa: c.jid, nome: c.nome, outrasComEsseNome: c.outras || [], mensagens: msgs, dica: 'Para abrir um anexo: whatsapp_anexo com a conversa e o id da mensagem.' };
@@ -159,6 +161,26 @@ async function enviar(a) {
   } catch (e) { if (/ainda não foi liberado|respondeu 4|não configurado/.test(e.message)) ultimos.delete(chave); throw e; }
   return { ok: true, conversa: d.jid, nome: d.nome, id: r && r.key && r.key.id || '' };
 }
+/** Apaga para todos UMA mensagem enviada por nós. O WhatsApp só aceita até cerca de 2 dias e meio depois do envio. */
+const PRAZO_APAGAR = 60;
+async function acharMensagem(a) {
+  const id = String(a.id || '').trim(); if (!id) return { erro: 'Informe o id da mensagem (whatsapp_ler).' };
+  const d = await destinatario(a.conversa); if (d.erro) return d;
+  const jid = /@/.test(d.jid) ? d.jid : d.jid + '@s.whatsapp.net';
+  const recs = lista(await api('/chat/findMessages', { where: { key: { remoteJid: jid } }, page: 1, offset: 150 })), x = recs.find(m => m && m.key && m.key.id === id);
+  if (!x) return { erro: 'Não achei essa mensagem entre as 150 mais recentes da conversa; nada foi apagado. Confira a conversa e o id com whatsapp_ler.' };
+  if (!x.key.fromMe) return { erro: 'Essa mensagem é da outra pessoa: só dá para apagar para todos o que saiu do WhatsApp do Samir.' };
+  if (x.key.deleted) return { erro: 'Essa mensagem já foi apagada.' };
+  const horas = (Date.now() - Number(x.messageTimestamp) * 1000) / H;
+  if (horas > PRAZO_APAGAR) return { erro: `Mensagem enviada há ${Math.round(horas)} h: o WhatsApp só deixa apagar para todos até cerca de ${PRAZO_APAGAR} h.` };
+  const k = conteudo(x);
+  return { jid: x.key.remoteJid || jid, nome: d.nome, id, participant: x.key.participant || '', texto: k.texto || (k.anexo ? '[' + k.anexo.tipo + (k.anexo.nome ? ' ' + k.anexo.nome : '') + ']' : ''), quando: quando(x.messageTimestamp) };
+}
+async function apagar(m) {
+  await api(APAGAR, Object.assign({ id: m.id, remoteJid: m.jid, fromMe: true }, m.participant ? { participant: m.participant } : {}), 60000, 'DELETE');
+  ultimos.clear(); // depois de apagar, a versão corrigida pode sair na hora
+  return { ok: true, conversa: m.jid, nome: m.nome, apagada: m.texto, enviadaEm: m.quando, obs: 'No lugar dela aparece "mensagem apagada"; a pessoa pode ter lido antes.' };
+}
 async function semResposta(db, a) {
   a = a || {};
   const brutos = await chatsBrutos(), sd = saudeDe(brutos);
@@ -170,4 +192,4 @@ async function semResposta(db, a) {
   pend.forEach(c => { const g = c.tipo === 'cliente' ? 'clientes' : c.tipo === 'equipe' || c.tipo === 'grupo da equipe' ? 'equipe' : c.tipo === 'fornecedor' ? 'fornecedores' : c.tipo === 'grupo de operação' ? 'grupos de operação' : c.tipo === 'outro' ? 'contatos fora do CRM (podem ser clientes novos)' : 'outros grupos'; (grupos[g] = grupos[g] || []).push(c); });
   return { saude: sd, total: pend.length, obs: 'Última mensagem de outra pessoa e sem resposta do Samir. Em grupo, alguém da equipe pode já ter respondido depois: confira com whatsapp_ler.', porTipo: grupos };
 }
-module.exports = { configurado, conversas, ler, enviar, destinatario, semRepetir, anexo, semResposta, classificar, saude, saudeDe, chatsBrutos };
+module.exports = { configurado, conversas, ler, enviar, acharMensagem, apagar, destinatario, semRepetir, anexo, semResposta, classificar, saude, saudeDe, chatsBrutos };
