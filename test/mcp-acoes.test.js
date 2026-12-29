@@ -144,6 +144,7 @@ fs.writeFileSync(TMP, JSON.stringify({
       rota = j.caminho + '/' + j.instancia; evo.viaN8n = (evo.viaN8n || 0) + 1;
     } else if (req.headers.apikey !== 'k') { res.statusCode = 401; return res.end('{}'); }
     if (/getBase64FromMediaMessage/.test(rota)) { const q = JSON.parse(b || '{}'); const msg = (q.corpo || q).message || {}; return res.end(JSON.stringify(msg.key && msg.key.id === 'M1' ? { base64: require('./pdf-teste').pdfTexto(['PI HW-26 deposit USD 3,936.00']).toString('base64'), mimetype: 'application/pdf', fileName: 'PI.pdf' } : msg.key && msg.key.id === 'M3' ? { base64: Buffer.from('OggS-audio-do-lucas').toString('base64'), mimetype: 'audio/ogg; codecs=opus' } : {})); }
+    if (/\/message\/send/.test(rota)) { if (evo.bloqueia) { res.statusCode = 403; return res.end('{"message":"só leitura"}'); } const q = JSON.parse(b || '{}'); evo.envios = (evo.envios || []).concat({ rota, corpo: q.corpo || q }); return res.end(JSON.stringify({ key: { id: 'ENV1' } })); }
     if (/findChats/.test(rota)) return res.end(JSON.stringify([
       { remoteJid: '5585999991111@s.whatsapp.net', pushName: 'Construtora X', lastMessage: { key: { fromMe: false }, pushName: 'Lucas', messageTimestamp: agoraS - 7200, message: { conversation: 'Samir, cadê a proposta?' } } },
       { remoteJid: '8613800000000@s.whatsapp.net', pushName: 'Stella', lastMessage: { key: { fromMe: false }, messageTimestamp: agoraS - 3 * 3600, message: { conversation: 'Production done' } } },
@@ -181,6 +182,22 @@ fs.writeFileSync(TMP, JSON.stringify({
   const ped2 = await rpc('tools/call', { name: 'pdf_editar', arguments: { fontes: [{ link: 'ftp://x' }] } });
   ok(ped2.result.isError && /Informe de onde vem/.test(ped2.result.content[0].text), 'fonte inválida: erro claro');
   delete process.env.GROQ_API_KEY; delete process.env.TRANSCRICAO_URL; groq.close();
+  const env = async a => { const r = await rpc('tools/call', { name: 'whatsapp_enviar', arguments: a }); return { e: !!r.result.isError, t: r.result.content[0].text }; };
+  let ev = await env({ conversa: 'Stella', texto: 'Hi', aprovadoPeloSamir: false });
+  ok(ev.e && !evo.envios, 'whatsapp_enviar sem aprovação não envia');
+  ev = await env({ conversa: 'ninguem com esse nome', texto: 'Hi', aprovadoPeloSamir: true });
+  ok(ev.e && !evo.envios, 'destinatário desconhecido: não envia');
+  evo.bloqueia = true; ev = await env({ conversa: 'Stella', texto: 'Hi', aprovadoPeloSamir: true });
+  ok(ev.e && /NÃO abra o WhatsApp Web/.test(ev.t), 'ponte sem envio liberado: avisa e não manda para o WhatsApp Web'); evo.bloqueia = false;
+  ev = await env({ conversa: 'Stella', texto: 'Hi Stella', aprovadoPeloSamir: true });
+  ok(!ev.e && evo.envios.length === 1 && evo.envios[0].corpo.number === '8613800000000@s.whatsapp.net' && evo.envios[0].corpo.text === 'Hi Stella', 'aprovado: envia o texto para a conversa certa');
+  ev = await env({ conversa: 'Stella', texto: 'Hi Stella', aprovadoPeloSamir: true });
+  ok(ev.e && evo.envios.length === 1, 'a mesma mensagem não vai duas vezes');
+  ev = await env({ conversa: '8613800000000@s.whatsapp.net', texto: 'PI', arquivo: { whatsapp: { conversa: 'construtora', id: 'M1' } }, aprovadoPeloSamir: true });
+  ok(!ev.e && /sendMedia/.test(evo.envios[1].rota) && evo.envios[1].corpo.fileName === 'PI.pdf' && evo.envios[1].corpo.mediatype === 'document', 'envia arquivo PDF com legenda');
+  const WS = require('../src/services/whatsapp.service');
+  const rep = { messageTimestamp: 5, message: { conversation: 'oi' } };
+  ok(WS.semRepetir([{ ...rep, key: { id: 'a' } }, { ...rep, key: { id: 'b' } }, { messageTimestamp: 5, key: { id: 'c' }, message: { imageMessage: {} } }, { messageTimestamp: 5, key: { id: 'd' }, message: { imageMessage: {} } }]).length === 3, 'mensagem repetida aparece uma vez; duas fotos do mesmo segundo continuam');
   const wx = await call('whatsapp_anexo', { conversa: 'construtora', id: 'M1' });
   ok(/USD 3,936\.00/.test(wx.texto || '') && wx.paginas === 1, 'anexo PDF do WhatsApp vira texto sem a chave da API');
   delete process.env.EVOLUTION_KEY; const tokAntes = process.env.WINDGATE_CLAUDE_TOKEN;

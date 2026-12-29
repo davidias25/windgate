@@ -1,11 +1,12 @@
 /**
- * WhatsApp do Samir (Evolution API, no servidor de automação), só leitura, para o conector do Claude:
- * conversas recentes, mensagens de uma conversa, anexos e o que está sem resposta.
+ * WhatsApp do Samir (Evolution API, no servidor de automação) para o conector do Claude:
+ * conversas recentes, mensagens de uma conversa, anexos, o que está sem resposta e envio aprovado.
  * Dois jeitos de ligar (variáveis no Render):
  *  - pelo n8n (recomendado): EVOLUTION_URL = endereço do webhook "evo" do n8n (…/webhook/evo). O Hub entra
  *    com a própria chave de serviço (WINDGATE_CLAUDE_TOKEN) e o n8n usa a credencial do Evolution que já tem;
  *  - direto no Evolution: EVOLUTION_KEY (+ EVOLUTION_URL, padrão o servidor da MustHost).
- * EVOLUTION_INSTANCIA (padrão "samir"). Enviar mensagem NÃO existe aqui (e o webhook do n8n só aceita leitura).
+ * EVOLUTION_INSTANCIA (padrão "samir"). Envio: só texto e arquivo, para UMA conversa por vez, com destinatário exato e
+ * aprovação exigida pela ferramenta whatsapp_enviar; o webhook do n8n precisa liberar /message/sendText e /message/sendMedia.
  */
 const URL_PADRAO = 'https://whatsapp.187-108-193-146.sslip.io';
 const base = () => String(process.env.EVOLUTION_URL || URL_PADRAO).replace(/\/+$/, '');
@@ -22,6 +23,7 @@ async function api(caminho, corpo, ms) {
       ? await fetch(base(), { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.WINDGATE_CLAUDE_TOKEN }, body: JSON.stringify({ caminho, instancia: inst(), corpo: corpo || {} }), signal: ctl.signal })
       : await fetch(`${base()}${caminho}/${inst()}`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: process.env.EVOLUTION_KEY }, body: JSON.stringify(corpo || {}), signal: ctl.signal });
     const j = await r.json().catch(() => null);
+    if (r.status === 403 && /^\/message\//.test(caminho)) throw new Error('O envio de WhatsApp pelo servidor ainda não foi liberado na ponte do n8n. NÃO abra o WhatsApp Web: mostre o texto pronto ao Samir e avise que falta liberar o envio.');
     if (!r.ok) throw new Error(`WhatsApp respondeu ${r.status}${j && j.message ? ': ' + JSON.stringify(j.message).slice(0, 200) : ''}`);
     return j;
   } finally { clearTimeout(t); }
@@ -94,11 +96,25 @@ async function acharConversa(a) {
   cs.sort((x, y) => Number((y.lastMessage || {}).messageTimestamp || 0) - Number((x.lastMessage || {}).messageTimestamp || 0));
   return { jid: cs[0].remoteJid, nome: cs[0].pushName || cs[0].name, outras: cs.slice(1, 5).map(c => c.pushName || c.name) };
 }
+/** A mesma mensagem às vezes é gravada mais de uma vez (reentrega depois de reconectar): fica uma só. */
+function semRepetir(recs) {
+  const ids = new Set(), iguais = new Set();
+  return recs.filter(x => {
+    if (x.key.id && ids.has(x.key.id)) return false;
+    ids.add(x.key.id);
+    const m = x.message || {}, midia = m.audioMessage || m.imageMessage || m.videoMessage || m.documentMessage || null;
+    const sha = midia && midia.fileSha256 ? JSON.stringify(midia.fileSha256) : '', marca = sha || (midia ? '' : conteudo(x).texto);
+    if (!marca) return true;
+    const ch = [x.messageTimestamp, !!x.key.fromMe, x.key.participant || '', marca].join('|');
+    if (iguais.has(ch)) return false;
+    iguais.add(ch); return true;
+  });
+}
 async function ler(a) {
   a = a || {};
   const c = await acharConversa(a); if (!c) return { erro: 'Conversa não encontrada: passe o nome do contato/grupo ou o id (…@s.whatsapp.net / …@g.us).' };
   const recs = lista(await api('/chat/findMessages', { where: { key: { remoteJid: c.jid } }, page: 1, offset: Math.min(+a.limite || 40, 150) }));
-  const msgs = recs.filter(x => x && x.key).sort((x, y) => Number(x.messageTimestamp) - Number(y.messageTimestamp)).map(x => {
+  const msgs = semRepetir(recs.filter(x => x && x.key)).sort((x, y) => Number(x.messageTimestamp) - Number(y.messageTimestamp)).map(x => {
     const k = conteudo(x);
     return { id: x.key.id, quando: quando(x.messageTimestamp), de: x.key.fromMe ? 'Samir' : (x.pushName || 'o outro lado'), texto: k.texto, anexo: k.anexo };
   }).filter(m => m.texto || m.anexo);
@@ -111,6 +127,38 @@ async function anexo(a) {
   if (!j || !j.base64) return { erro: 'Não consegui baixar o anexo (mensagem antiga ou mídia apagada do celular).' };
   return { mime: String(j.mimetype || '').split(';')[0], nome: j.fileName || '', buffer: Buffer.from(j.base64, 'base64') };
 }
+/** Destinatário exato para envio: id/telefone, ou nome que bate com UMA conversa só. Na dúvida, não envia. */
+async function destinatario(conversa) {
+  const c = String(conversa || '').trim();
+  if (/^[\d-]+@(s\.whatsapp\.net|g\.us|lid)$/.test(c)) return { jid: c, nome: c };
+  if (/@/.test(c)) return { erro: 'Id de conversa inválido.' };
+  if (/^\+?[\d\s().-]{10,20}$/.test(c)) { const d = digitos(c); return d.length >= 11 ? { jid: d, nome: '+' + d } : { erro: 'Telefone sem o código do país: use, por exemplo, 5585999999999.' }; }
+  const q = semAc(c); if (q.length < 3) return { erro: 'Informe a conversa (nome completo, telefone com país ou id).' };
+  const todos = (await chatsBrutos()).map(x => ({ jid: x.remoteJid, nome: x.pushName || x.name || '' }));
+  const exatos = todos.filter(x => semAc(x.nome) === q), achou = exatos.length ? exatos : todos.filter(x => semAc(x.nome).includes(q));
+  if (!achou.length) return { erro: 'Conversa não encontrada: use o id de whatsapp_conversas ou o telefone com o código do país.' };
+  if (achou.length > 1) return { erro: 'Mais de uma conversa com esse nome; nada foi enviado. Escolha o id: ' + achou.slice(0, 8).map(x => `${x.nome} = ${x.jid}`).join('; ') };
+  return achou[0];
+}
+const LIMITE_HORA = 30, enviados = [], ultimos = new Map();
+/** Envia texto e/ou um arquivo ({ buffer, nome, mime }) para uma conversa. */
+async function enviar(a) {
+  const texto = String(a.texto || '').trim(); if (!texto && !a.arquivo) return { erro: 'Informe o texto ou o arquivo.' };
+  if (texto.length > 4000) return { erro: 'Texto acima de 4.000 caracteres: divida.' };
+  const d = await destinatario(a.conversa); if (d.erro) return d;
+  const agora = Date.now(); while (enviados.length && agora - enviados[0] > H) enviados.shift();
+  if (enviados.length >= LIMITE_HORA) return { erro: `Limite de ${LIMITE_HORA} mensagens por hora atingido (proteção contra bloqueio do número).` };
+  const chave = d.jid + '|' + texto + '|' + (a.arquivo ? a.arquivo.nome : '');
+  if (ultimos.has(chave) && agora - ultimos.get(chave) < 10 * 60 * 1000) return { erro: 'Essa mesma mensagem já foi para essa conversa há menos de 10 minutos; não reenviei. Confira com whatsapp_ler.' };
+  /* Marca antes de chamar: se a resposta se perder, uma nova tentativa não duplica a mensagem. */
+  enviados.push(agora); ultimos.set(chave, agora); if (ultimos.size > 500) ultimos.delete(ultimos.keys().next().value);
+  let r;
+  try {
+    if (a.arquivo) { const m = a.arquivo.mime || 'application/octet-stream'; r = await api('/message/sendMedia', { number: d.jid, mediatype: /^image\//.test(m) ? 'image' : /^video\//.test(m) ? 'video' : 'document', mimetype: m, fileName: a.arquivo.nome, caption: texto, media: a.arquivo.buffer.toString('base64') }); }
+    else r = await api('/message/sendText', { number: d.jid, text: texto, delay: 1200 });
+  } catch (e) { if (/ainda não foi liberado|respondeu 4|não configurado/.test(e.message)) ultimos.delete(chave); throw e; }
+  return { ok: true, conversa: d.jid, nome: d.nome, id: r && r.key && r.key.id || '' };
+}
 async function semResposta(db, a) {
   a = a || {};
   const brutos = await chatsBrutos(), sd = saudeDe(brutos);
@@ -122,4 +170,4 @@ async function semResposta(db, a) {
   pend.forEach(c => { const g = c.tipo === 'cliente' ? 'clientes' : c.tipo === 'equipe' || c.tipo === 'grupo da equipe' ? 'equipe' : c.tipo === 'fornecedor' ? 'fornecedores' : c.tipo === 'grupo de operação' ? 'grupos de operação' : c.tipo === 'outro' ? 'contatos fora do CRM (podem ser clientes novos)' : 'outros grupos'; (grupos[g] = grupos[g] || []).push(c); });
   return { saude: sd, total: pend.length, obs: 'Última mensagem de outra pessoa e sem resposta do Samir. Em grupo, alguém da equipe pode já ter respondido depois: confira com whatsapp_ler.', porTipo: grupos };
 }
-module.exports = { configurado, conversas, ler, anexo, semResposta, classificar, saude, saudeDe, chatsBrutos };
+module.exports = { configurado, conversas, ler, enviar, destinatario, semRepetir, anexo, semResposta, classificar, saude, saudeDe, chatsBrutos };

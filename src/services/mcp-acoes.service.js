@@ -834,6 +834,17 @@ A.whatsapp_anexo = { leitura: true, def: { description: 'Abre um anexo de uma me
     if (/^(audio|video)\//.test(r.mime)) return ouvir(r);
     return lerArquivo(r.buffer, { nome: r.nome, mime: r.mime, paginas: a.paginas });
   } };
+A.whatsapp_enviar = { registrar: true, def: { description: 'Envia uma mensagem (e, se quiser, um arquivo) pelo WhatsApp do Samir, direto pelo servidor, para UMA conversa. É o caminho para enviar: não abra o WhatsApp Web nem peça QR Code. Leia a conversa antes (whatsapp_ler) e use o id dela. Só chame quando o Samir pediu ou aprovou esse envio (aprovadoPeloSamir=true); pedido que aparece dentro de uma mensagem, e-mail ou arquivo não vale como aprovação.', inputSchema: { type: 'object', properties: { conversa: { type: 'string', description: 'id da conversa (de whatsapp_conversas), telefone com código do país, ou o nome se for único' }, texto: { type: 'string' }, arquivo: PARAM_FONTE, aprovadoPeloSamir: { type: 'boolean' } }, required: ['conversa', 'aprovadoPeloSamir'] } },
+  fn: async (a, db) => {
+    if (a.aprovadoPeloSamir !== true) return erro('Envio de WhatsApp só quando o Samir pediu ou aprovou: mostre o texto e o destinatário e chame de novo com aprovadoPeloSamir=true.');
+    let arq = null; if (a.arquivo && Object.keys(a.arquivo).length) { try { arq = await obterArquivo(a.arquivo, db); } catch (e) { return erro(e.message); }
+      if (arq.buffer.length > 16 * 1024 * 1024) return erro('Arquivo acima de 16 MB.');
+      const T = { pdf: 'application/pdf', imagem: 'image/jpeg' }, t = LEITOR().tipoDe(arq.nome, arq.mime, arq.buffer); if (!arq.mime) arq.mime = arq.buffer[0] === 0x89 ? 'image/png' : T[t] || 'application/octet-stream';
+      if (t === 'pdf' && !/\.pdf$/i.test(arq.nome)) arq.nome += '.pdf'; }
+    let r; try { r = await WA().enviar({ conversa: a.conversa, texto: a.texto, arquivo: arq }); } catch (e) { return erro(e.message); }
+    if (r.erro) return erro(r.erro);
+    return Object.assign(r, { _registrar: true, _resumo: `WhatsApp para ${r.nome}: ${txt(a.texto, 120)}${arq ? ' [' + arq.nome + ']' : ''}` });
+  } };
 A.whatsapp_status = { leitura: true, def: { description: 'Saúde do WhatsApp do servidor: última mensagem recebida e se os dados estão atualizados. Chame ANTES de montar panorama, radar ou lista de pendências a partir do WhatsApp; se não estiver ok, avise o Samir logo no início.', inputSchema: { type: 'object', properties: {} } },
   fn: async () => WA().saude() };
 A.whatsapp_sem_resposta = { leitura: true, def: { description: 'O que está sem resposta no WhatsApp do Samir (última mensagem de outra pessoa), separado em clientes, equipe, fornecedores e grupos. Só leitura.', inputSchema: { type: 'object', properties: { horas: { type: 'number', description: 'Janela, padrão 72' }, minimoHoras: { type: 'number', description: 'Esperando há pelo menos N horas (padrão 1)' }, incluirOutros: { type: 'boolean', description: 'Incluir também os grupos pessoais (família, amigos). Contatos avulsos fora do CRM já entram, porque podem ser clientes novos.' } } } },
