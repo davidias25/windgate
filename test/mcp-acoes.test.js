@@ -120,6 +120,11 @@ fs.writeFileSync(TMP, JSON.stringify({
   ok(me.ok && banco().ops.find(o => o.id === 'OP20').status === 'preparacao_embarque' && banco().opStatusHist.some(h => h.op === 'OP20' && h.por === 'Claude'), 'etapa mudou com a linha do tempo');
   ok((await call('op_editar', { op: 'OP20', campos: { eta: '2027-02-10', navio: 'MSC Teste', senha: 'x' } })).recusados.includes('senha') && banco().ops.find(o => o.id === 'OP20').eta === '2027-02-10', 'ficha editada; campo fora da lista recusado');
   ok((await call('op_conteiner', { op: 'OP20', acao: 'adicionar', numero: 'MSCU1234567' })).ok && (await call('op_conteiner', { op: 'OP20', acao: 'adicionar', numero: 'xx' })).erro, 'contêiner adicionado; número inválido recusado');
+  const k1 = await call('op_conteiner', { op: 'OP20', acao: 'atualizar', numero: 'mscu 1234567', descarga: '2026-11-30', freeTime: 19, devolucao: '2026-12-09' });
+  const kb = banco().ops.find(o => o.id === 'OP20').containers.find(x => x.numero === 'MSCU1234567');
+  ok(k1.ok && k1.relogio.status === 'devolvido' && k1.relogio.excedidos === 0 && kb.devolucao === '2026-12-09' && kb.freeTime === 19 && kb.tipo === "40'HQ", 'devolução do vazio gravada para o relógio do free time, sem perder os outros dados');
+  ok(/antes de descarga/.test((await call('op_conteiner', { op: 'OP20', acao: 'atualizar', numero: 'MSCU1234567', devolucao: '2026-11-01' })).erro || '') && /AAAA-MM-DD/.test((await call('op_conteiner', { op: 'OP20', acao: 'atualizar', numero: 'MSCU1234567', devolucao: '09/12' })).erro || '') && /futuro/.test((await call('op_conteiner', { op: 'OP20', acao: 'atualizar', numero: 'MSCU1234567', devolucao: '2099-01-01' })).erro || ''), 'data fora de ordem, em formato errado ou futura é recusada');
+  ok((await call('op_conteiner', { op: 'OP20', acao: 'atualizar', numero: 'MSCU9999999', devolucao: '2026-12-09' })).erro && (await call('op_conteiner', { op: 'OP20', acao: 'apagar', numero: 'MSCU1234567' })).erro, 'contêiner que não existe e ação desconhecida recusados');
   ok((await call('op_criar', { cliente: 'Hotel Sol', mercadoria: 'Mobiliário' })).operacao.op === 'OP301', 'operação nova com o próximo código');
 
   console.log('\nAgenda, documentos, fretes e sourcing');

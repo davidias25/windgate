@@ -654,15 +654,27 @@ A.op_editar = { def: { description: 'Edita a ficha de uma operação: mercadoria
     if (!mud.length) return rec.length ? erro('Nada mudou. Recusados: ' + rec.join(', ')) : { ok: true, semMudanca: true };
     return { ok: true, mudou: mud, recusados: rec, operacao: opResumo(o), _resumo: `${o.id}: ${mud.join(', ')}` };
   } };
-A.op_conteiner = { def: { description: 'Adiciona ou remove contêiner de uma operação (número no formato ABCU1234567; é o que liga o tracking automático).', inputSchema: { type: 'object', properties: { op: { type: 'string' }, acao: { type: 'string', description: 'adicionar ou remover' }, numero: { type: 'string' }, tipo: { type: 'string', description: "40'HQ, 40'DC, 20'DC ou LCL" }, lacre: { type: 'string' } }, required: ['op', 'acao', 'numero'] } },
-  fn: (a, db) => {
+const DATAS_CONTEINER = ['descarga', 'retirada', 'devolucao'];
+A.op_conteiner = { def: { description: 'Contêiner de uma operação: adiciona, remove ou atualiza (número no formato ABCU1234567; é o que liga o tracking automático). Em atualizar (ou ao adicionar) grava descarga no porto, retirada, devolução do vazio, free time em dias, diária em US$, armador, tipo e lacre. A devolução do vazio para o relógio do free time. Para apagar uma data, mande texto vazio.', inputSchema: { type: 'object', properties: { op: { type: 'string' }, acao: { type: 'string', description: 'adicionar, atualizar ou remover' }, numero: { type: 'string' }, tipo: { type: 'string', description: "40'HQ, 40'DC, 20'DC ou LCL" }, lacre: { type: 'string' }, armador: { type: 'string' }, descarga: { type: 'string', description: 'AAAA-MM-DD' }, retirada: { type: 'string', description: 'AAAA-MM-DD' }, devolucao: { type: 'string', description: 'Devolução do vazio, AAAA-MM-DD' }, freeTime: { type: 'number', description: 'Dias livres' }, diaria: { type: 'number', description: 'Diária de demurrage em US$' } }, required: ['op', 'acao', 'numero'] } },
+  fn: (a, db, c) => {
     const o = opDe(db, a.op); if (!o) return erro('Operação não encontrada.'); if (o.maeId) return erro(`Contêiner fica no contêiner-mãe ${o.maeId}.`);
-    const n = String(a.numero || '').toUpperCase().replace(/\s/g, ''), ca = Array.isArray(o.containers) ? o.containers : [];
-    if (a.acao === 'remover') { if (!ca.some(x => x.numero === n)) return erro('Contêiner não está na operação.'); o.containers = ca.filter(x => x.numero !== n); return { ok: true, conteineres: o.containers.map(x => x.numero), _resumo: `${o.id}: removeu ${n}` }; }
-    if (!/^[A-Z]{4}\d{6,7}$/.test(n)) return erro('Número de contêiner no formato ABCU1234567.');
-    if (ca.some(x => x.numero === n)) return erro('Este contêiner já está na operação.');
-    o.containers = ca.concat([{ numero: n, tipo: txt(a.tipo, 10) || "40'HQ", lacre: txt(a.lacre, 40) }]);
-    return { ok: true, conteineres: o.containers.map(x => x.numero), _resumo: `${o.id}: adicionou ${n}` };
+    if (!['adicionar', 'atualizar', 'remover'].includes(a.acao)) return erro('Ação: adicionar, atualizar ou remover.');
+    const limpo = x => String(x || '').toUpperCase().replace(/\s/g, ''), n = limpo(a.numero), ca = Array.isArray(o.containers) ? o.containers : [], atual = ca.find(x => x && limpo(x.numero) === n);
+    if (a.acao === 'remover') { if (!atual) return erro('Contêiner não está na operação.'); o.containers = ca.filter(x => x !== atual); return { ok: true, conteineres: o.containers.map(x => x.numero), _resumo: `${o.id}: removeu ${n}` }; }
+    if (a.acao === 'adicionar' && !/^[A-Z]{4}\d{6,7}$/.test(n)) return erro('Número de contêiner no formato ABCU1234567.');
+    if (a.acao === 'adicionar' && atual) return erro('Este contêiner já está na operação. Use atualizar.');
+    if (a.acao === 'atualizar' && !atual) return erro('Contêiner não está na operação.');
+    const campos = {};
+    for (const k of DATAS_CONTEINER) if (a[k] != null) { if (a[k] !== '' && !ehISO(a[k])) return erro(`${k}: data AAAA-MM-DD.`); campos[k] = a[k]; }
+    for (const k of ['freeTime', 'diaria']) if (a[k] != null) { if (!(+a[k] > 0)) return erro(`${k}: número maior que zero.`); campos[k] = +a[k]; }
+    [['tipo', 10], ['lacre', 40], ['armador', 40]].forEach(([k, t]) => { if (txt(a[k])) campos[k] = txt(a[k], t); });
+    const x = Object.assign({}, atual || { numero: n, tipo: "40'HQ", lacre: '' }, campos);
+    const dia = k => String(x[k] || '').slice(0, 10);
+    for (const [antes, depois] of [['descarga', 'retirada'], ['descarga', 'devolucao'], ['retirada', 'devolucao']]) if (dia(antes) && dia(depois) && dia(depois) < dia(antes)) return erro(`${depois} (${dia(depois)}) antes de ${antes} (${dia(antes)}).`);
+    for (const k of DATAS_CONTEINER) if (campos[k] && campos[k] > c.hoje) return erro(`${k} no futuro (${campos[k]}): registre só o que já aconteceu.`);
+    if (a.acao === 'atualizar') { const mudou = Object.keys(campos).filter(k => String(atual[k] == null ? '' : atual[k]) !== String(campos[k])); if (!mudou.length) return { ok: true, semMudanca: true }; }
+    o.containers = atual ? ca.map(y => y === atual ? x : y) : ca.concat([x]);
+    return { ok: true, conteineres: o.containers.map(y => y.numero), conteiner: x, relogio: WX.relogioConteiner(db, x, c.hoje), _resumo: `${o.id}: ${atual ? 'atualizou' : 'adicionou'} ${n}${Object.keys(campos).length ? ' (' + Object.keys(campos).map(k => `${k} ${campos[k] || 'vazio'}`).join(', ') + ')' : ''}` };
   } };
 A.op_desembolso = { leitura: true, def: { description: 'Desembolso do cliente de uma operação: parcelas (com _id do lançamento), valores, vencimentos e o que já foi pago. Para mudar valor ou data de uma parcela, use fin_editar com o _id dela.', inputSchema: { type: 'object', properties: { op: { type: 'string' } }, required: ['op'] } },
   fn: (a, db, c) => { const o = opDe(db, a.op); if (!o) return erro('Operação não encontrada.');
