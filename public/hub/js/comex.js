@@ -661,14 +661,21 @@
   }
 
   /* ---------- Motor tributário com vigência por data ----------
-     Alíquotas de transição da LC 214/2025. Valores de CBS/IBS "cheios" são
-     ESTIMATIVAS de referência até o Senado fixar as alíquotas: ficam
-     editáveis no Hub (hubPainel._tributos) e toda tela mostra a fonte. */
+     Início da CBS em 01/03/2027: acordo homologado no STF em 21/12/2026 (ADIs 8.053 e
+     8.071) e comunicado conjunto RFB/CGIBS de 23/12/2026. Até 28/02/2027 seguem PIS/COFINS
+     e IPI, inclusive na importação (vale a data de registro da DUIMP), e a nota destaca CBS
+     e IBS só como teste. CBS 2027 = 10,5% (Resolução do Senado 61/2026) − 0,1 = 10,4%.
+     O que ainda é ESTIMATIVA fica editável no Hub (hubPainel._tributos), com a fonte na tela. */
   const REGRAS_TRIBUTARIAS = [
-    { k: 'pisCofinsImp', l: 'PIS/COFINS-Importação', de: '2000-01-01', ate: '2026-12-31', fonte: 'Lei 10.865/2004; extintos em 2027 (LC 214/2025)' },
+    { k: 'pisCofinsImp', l: 'PIS/COFINS-Importação', de: '2000-01-01', ate: '2027-02-28', fonte: 'Lei 10.865/2004; valem até 28/02/2027 (STF, ADIs 8.053 e 8.071)' },
     { k: 'cbs', l: 'CBS', de: '2026-01-01', ate: '2026-12-31', aliq: 0.9, recolhe: false, fonte: 'LC 214/2025, art. 343: teste, compensável' },
-    { k: 'cbs', l: 'CBS', de: '2027-01-01', ate: '2099-12-31', aliq: 8.8, recolhe: true, estimativa: true, fonte: 'LC 214/2025; alíquota de referência a ser fixada (estimativa)' },
-    { k: 'ibs', l: 'IBS', de: '2026-01-01', ate: '2028-12-31', aliq: 0.1, recolhe: false, fonte: 'LC 214/2025: 0,1% em teste' },
+    { k: 'cbs', l: 'CBS', de: '2027-01-01', ate: '2027-02-28', aliq: 10.4, recolhe: false, fonte: 'destaque de teste, sem recolhimento (comunicado RFB/CGIBS de 23/12/2026)' },
+    { k: 'cbs', l: 'CBS', de: '2027-03-01', ate: '2027-12-31', aliq: 10.4, recolhe: true, fonte: 'Resolução do Senado 61/2026: referência 10,5% menos 0,1 ponto' },
+    { k: 'cbs', l: 'CBS', de: '2028-01-01', ate: '2028-12-31', aliq: 10.4, recolhe: true, estimativa: true, fonte: 'estimativa: o Senado fixa a referência de cada ano' },
+    { k: 'cbs', l: 'CBS', de: '2029-01-01', ate: '2099-12-31', aliq: 10.5, recolhe: true, estimativa: true, fonte: 'estimativa: o Senado fixa a referência de cada ano' },
+    { k: 'ibs', l: 'IBS', de: '2026-01-01', ate: '2026-12-31', aliq: 0.1, mun: 0, recolhe: false, fonte: 'LC 214/2025, art. 343: 0,1% em teste' },
+    { k: 'ibs', l: 'IBS', de: '2027-01-01', ate: '2027-02-28', aliq: 0.1, mun: 0.05, recolhe: false, fonte: 'destaque de teste: 0,05% do estado e 0,05% do município' },
+    { k: 'ibs', l: 'IBS', de: '2027-03-01', ate: '2028-12-31', aliq: 0.1, mun: 0.05, recolhe: true, fonte: 'LC 214/2025: 0,05% do estado e 0,05% do município' },
     { k: 'ibs', l: 'IBS', de: '2029-01-01', ate: '2029-12-31', aliq: 1.77, recolhe: true, estimativa: true, fonte: '10% da referência estimada (17,7%)' },
     { k: 'ibs', l: 'IBS', de: '2030-01-01', ate: '2030-12-31', aliq: 3.54, recolhe: true, estimativa: true, fonte: '20% da referência estimada' },
     { k: 'ibs', l: 'IBS', de: '2031-01-01', ate: '2031-12-31', aliq: 5.31, recolhe: true, estimativa: true, fonte: '30% da referência estimada' },
@@ -681,11 +688,13 @@
     { k: 'icmsFator', l: 'ICMS (parcela que ainda vale)', de: '2032-01-01', ate: '2032-12-31', aliq: 60, fonte: 'EC 132/2023' },
     { k: 'icmsFator', l: 'ICMS (parcela que ainda vale)', de: '2033-01-01', ate: '2099-12-31', aliq: 0, fonte: 'EC 132/2023: ICMS extinto' },
     { k: 'beneficioAL', l: 'Benefício de ICMS de Alagoas', de: '2000-01-01', ate: '2032-12-31', fonte: 'LC 160/2017 + LC 186/2021: incentivos até 31/12/2032' },
-    { k: 'ipi', l: 'IPI (fora da Zona Franca)', de: '2000-01-01', ate: '2026-12-31', fonte: 'zerado a partir de 2027 (LC 214/2025), exceto ZFM' }
+    { k: 'ipi', l: 'IPI (fora da Zona Franca)', de: '2000-01-01', ate: '2027-02-28', fonte: 'zerado a partir de 01/03/2027 (LC 214/2025; STF, ADIs 8.053 e 8.071), exceto ZFM' }
   ];
   function regrasTributarias(db) {
     const ed = ((db && db.hubPainel) || {})._tributos;
-    return Array.isArray(ed) && ed.length ? ed : REGRAS_TRIBUTARIAS;
+    if (!Array.isArray(ed) || !ed.length) return REGRAS_TRIBUTARIAS;
+    /* O ajuste da diretoria vale na regra de mesma vigência; a lista guardada antes de uma mudança de lei não traz de volta a data antiga. */
+    return REGRAS_TRIBUTARIAS.map(r => { const e = ed.find(x => x && x.k === r.k && x.de === r.de && x.ate === r.ate); return e && e.aliq != null && +e.aliq !== +r.aliq ? Object.assign({}, r, { aliq: +e.aliq, editadoPor: e.editadoPor || '' }) : r; });
   }
   /** O que vale numa data: alíquotas e se cada tributo existe/é recolhido. */
   function tributosNaData(db, data) {
@@ -694,7 +703,7 @@
     const cbs = pega('cbs'), ibs = pega('ibs'), icms = pega('icmsFator');
     return { data: d, pisCofinsImp: !!pega('pisCofinsImp'), ipi: !!pega('ipi'), beneficioAL: !!pega('beneficioAL'),
       cbs: cbs ? { aliq: +cbs.aliq || 0, recolhe: !!cbs.recolhe, estimativa: !!cbs.estimativa } : { aliq: 0, recolhe: false },
-      ibs: ibs ? { aliq: +ibs.aliq || 0, recolhe: !!ibs.recolhe, estimativa: !!ibs.estimativa } : { aliq: 0, recolhe: false },
+      ibs: ibs ? { aliq: +ibs.aliq || 0, mun: +ibs.mun || 0, uf: +((+ibs.aliq || 0) - (+ibs.mun || 0)).toFixed(4), recolhe: !!ibs.recolhe, estimativa: !!ibs.estimativa } : { aliq: 0, mun: 0, uf: 0, recolhe: false },
       icmsFator: icms ? (+icms.aliq || 0) / 100 : 0, regras: rs };
   }
   /** Avisos de calendário para uma operação ou cotação que entrega numa data. */

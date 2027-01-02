@@ -317,6 +317,20 @@ const autorizada = (db, cen, op, m, chave) => ({ _id: 'n-' + cen + op, ref: 'wg-
   const i26 = R.montarNFe(db26, Object.assign(R.sugerirEntrada(db26, { cenario: 'C', opId: 'OP30' }), { ambiente: 'homologacao', dataEmissao: '2026-10-29' })).payload.items[0];
   ok(i26.ibs_cbs_base_calculo === 14701.5 && i26.cbs_aliquota === 0.9 && i26.cbs_valor === 132.31 && i26.ibs_uf_aliquota === 0.1 && i26.ibs_uf_valor === 14.7, '2026 com o grupo definido: base = 20.000 − ICMS − PIS − COFINS = 14.701,50; CBS 0,9% = 132,31 e IBS 0,1% = 14,70 (informativos)');
 
+  /* Entrada de importação: vale a data de registro da DUIMP (fato gerador), não a da nota. */
+  const entA = (reg, emissao, mexe) => { const d = banco(); const g = d.ops[0].duimpDados.geral; if (reg) g.dataRegistro = reg; if (mexe) d.ops[0].duimpDados.itens.forEach(mexe); return R.montarNFe(d, { cenario: 'A', opId: 'OP20', ambiente: 'homologacao', dataEmissao: emissao }); };
+  const e26 = entA('', '2027-01-15'), e26b = entA('', '2027-04-10');
+  ok(e26.totais.total === 13579.23 && e26b.totais.total === 13579.23 && e26b.payload.items[0].pis_valor === 210 && e26b.avisos.some(a => /antes do início da CBS/.test(a)), 'DUIMP de 2026 com nota em 2027: PIS 210 e COFINS 965 pagos na DUIMP continuam na nota (total 13.579,23)');
+  const eJan = entA('2027-01-11', '2027-01-15', i => { delete i.tributos.cbs; delete i.tributos.ibsUf; delete i.tributos.ibsMun; }), xJ = eJan.payload.items[0];
+  ok(eJan.pendencias.length === 0 && eJan.totais.total === 13579.23 && xJ.pis_valor === 210 && xJ.cofins_valor === 965 && xJ.cbs_aliquota === 10.4 && xJ.cbs_valor === 1290.04 && xJ.ibs_uf_aliquota === 0.05 && xJ.ibs_mun_aliquota === 0.05 && xJ.ibs_uf_valor === 6.2 && xJ.ibs_mun_valor === 6.2 && xJ.ibs_valor_total === 12.4, 'DUIMP de janeiro/2027: PIS/COFINS cobrados; CBS 10,4% = 1.290,04 e IBS 6,20 + 6,20 só destacados, fora do total');
+  const eMar = entA('2027-03-10', '2027-03-15', i => { delete i.tributos.pis; delete i.tributos.cofins; }), xM = eMar.payload.items[0];
+  ok(xM.pis_valor === undefined && xM.pis_situacao_tributaria !== '01' && eMar.totais.pis === 0 && eMar.totais.cofins === 0, 'DUIMP de março/2027: sem PIS/COFINS');
+  const dbJ = banco(); dbJ.hubPainel._nfeCenarios = { C: { campos: { ibs_cbs_cst: '000', ibs_cbs_classificacao: '000001' } } };
+  const sJ = Object.assign(R.sugerirEntrada(dbJ, { cenario: 'C', opId: 'OP30' }), { ambiente: 'homologacao', dataEmissao: '2027-02-28' }), mJ = R.montarNFe(dbJ, sJ), iJ = mJ.payload.items[0];
+  ok(iJ.pis_situacao_tributaria === '01' && iJ.pis_valor > 0 && iJ.cbs_aliquota === 10.4 && iJ.ibs_uf_aliquota === 0.05 && iJ.ibs_mun_aliquota === 0.05 && mJ.payload.valor_total === R.montarNFe(dbJ, Object.assign({}, sJ, { dataEmissao: '2026-10-29' })).payload.valor_total, 'venda em fevereiro/2027: PIS/COFINS normais, CBS e IBS destacados e fora do total da nota');
+  const nJ = { entrada: sJ, payload: mJ.payload, ambiente: 'homologacao' };
+  ok(R.tributosDesatualizados(dbJ, nJ, '2027-02-28').length === 0 && ['PIS', 'COFINS'].every(x => R.tributosDesatualizados(dbJ, nJ, '2027-03-01').includes(x)), 'nota montada em fevereiro e enviada em março é barrada para recalcular');
+
   console.log('\nReferência e permissões (regras puras):');
   const dbR = banco(); dbR.hubNFe = [{ ref: 'wg-sf-op20-a-1' }, { ref: 'wg-sf-op20-a-2', refsAnteriores: ['wg-sf-op20-a-3'] }];
   ok(R.proximaRef(dbR, 'WindGate', 'OP20', 'A') === 'wg-sf-op20-a-4' && R.proximaRef(dbR, 'JeT', 'OP20', 'F') === 'wg-jet-op20-f-1', 'referência única por empresa/operação/cenário, sem reaproveitar uma já usada');
@@ -415,7 +429,7 @@ const autorizada = (db, cen, op, m, chave) => ({ _id: 'n-' + cen + op, ref: 'wg-
   ok(dbS.docs.filter(d => d.nfe === nA._id).length === 1 && dbS.hubNotas.filter(n => n.nfe === nA._id).length === 1, 'aviso repetido não duplica documento nem nota fiscal');
 
   console.log('\nReferência que já existe na Focus vira consulta:');
-  r = await chamar('davi', 'POST', '/api/nfe/montar', { cenario: 'C', opId: 'OP30' });
+  r = await chamar('davi', 'POST', '/api/nfe/montar', { cenario: 'C', opId: 'OP30', dataEmissao: '2026-10-29' });
   const nC = r.j.nota; await chamar('davi', 'POST', `/api/nfe/${nC._id}/conferir`);
   autorizar(nC.ref, '4'.repeat(44), '202');
   r = await chamar('davi', 'POST', `/api/nfe/${nC._id}/transmitir`);

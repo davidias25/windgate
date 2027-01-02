@@ -217,6 +217,8 @@ module.exports = function registrar(app, ctx) {
       // A referência já existe na Focus (ex.: transmitida e a resposta se perdeu)? Consulta em vez de emitir.
       const c = await focus.consultar(n.empresa, n.ref);
       if (c.status === 200 && c.json && c.json.status && c.json.status !== 'erro_autorizacao') { n = await aplicar(hist(n, k, 'ja-existia', 'referência já registrada na Focus: consultada, não reenviada'), c.json, k); return res.json({ success: true, jaExistia: true, nota: n }); }
+      const velhos = W.tributosDesatualizados(d, n);
+      if (velhos.length) return res.status(409).json({ success: false, message: `A regra de ${velhos.join(', ')} mudou desde que esta nota foi montada. Abra a nota, salve de novo para recalcular, confira e transmita.` });
       const em = agora();
       n = hist(Object.assign({}, n, { status: 'enviada', transmitidoPor: k, transmitidoEm: em, mensagemSefaz: '' }), k, 'transmitida', `ambiente ${focus.ambiente()}`);
       await salvar(n);

@@ -100,7 +100,7 @@
     ['icms_origem', 'Origem ICMS', 't'], ['icms_cst', 'CST ICMS', 't'], ['icms_aliquota', 'Alíquota ICMS importação (%)', 'n'], ['icms_aliquota_sem_beneficio', 'ICMS sem o benefício de AL (%)', 'n'],
     ['icms_aliquota_interna', 'ICMS interno (%)', 'n'], ['icms_aliquota_interestadual', 'ICMS interestadual (%)', 'n'], ['icms_reducao_base', 'Redução da base ICMS (%)', 'n'],
     ['ipi_cst', 'CST IPI', 't'], ['ipi_enquadramento', 'Enquadramento IPI', 't'], ['pis_cst', 'CST PIS', 't'], ['cofins_cst', 'CST COFINS', 't'],
-    ['pis_aliquota', 'PIS (%)', 'n'], ['cofins_aliquota', 'COFINS (%)', 'n'], ['pis_cst_monofasico', 'CST PIS/COFINS monofásico', 't'], ['pis_cst_extinto', 'CST PIS/COFINS após 2026', 't'],
+    ['pis_aliquota', 'PIS (%)', 'n'], ['cofins_aliquota', 'COFINS (%)', 'n'], ['pis_cst_monofasico', 'CST PIS/COFINS monofásico', 't'], ['pis_cst_extinto', 'CST PIS/COFINS após 28/02/2027', 't'],
     ['carga_5291', 'Carga Convênio 52/91 (%)', 'n'], ['fcp_destino', 'FCP/FECOP destino (%)', 'n'], ['ibs_cbs_cst', 'CST IBS/CBS', 't'], ['ibs_cbs_classificacao', 'cClassTrib IBS/CBS', 't'],
     ['presenca_comprador', 'Presença do comprador', 'n'], ['modalidade_frete', 'Modalidade do frete', 'n'],
     ['pis_cofins_exclui_icms', 'Saída: PIS/COFINS sobre o valor sem o ICMS', 'b'], ['a_icms_modo', 'Entrada: ICMS (zero | calculado)', 't'],
@@ -378,7 +378,10 @@
     if (semOp.length) P('itens.op', `${semOp.length} item(ns) da DUIMP sem operação (${semOp.map(i => i.numero).join(', ')}): a DUIMP serve a ${opsD.map(x => x.id).join(' e ')} e cada item precisa dizer de qual é.`);
 
     const data = ehData(a.dataEmissao) ? a.dataEmissao : W.soData(W.hojeISO());
-    const t = W.tributosNaData(db, data);
+    /* Na importação, PIS/COFINS, IPI, CBS e IBS seguem a data de registro da DUIMP (fato gerador), não a da nota:
+       DUIMP de dezembro com nota em janeiro continua com o que foi pago nela. O ICMS segue a data da nota. */
+    const tNota = W.tributosNaData(db, data), dataReg = W.soData(g.dataRegistro);
+    const t = Object.assign({}, ehData(dataReg) ? W.tributosNaData(db, dataReg) : tNota, { beneficioAL: tNota.beneficioAL, icmsFator: tNota.icmsFator });
     const empresa = cen.emitente, emit = empresaDados(db, empresa);
     if (soDig(emit.cnpj).length !== 14) P('cnpj_emitente', `CNPJ da ${nomeEmpresa(empresa)} não cadastrado (Fiscal › Configurar).`);
     if (g.importador && g.importador.cnpj && soDig(emit.cnpj) && g.importador.cnpj !== soDig(emit.cnpj)) P('cnpj_emitente', `A DUIMP é do importador CNPJ ${g.importador.cnpj}, não da ${nomeEmpresa(empresa)}.`);
@@ -454,8 +457,9 @@
 
     /* ICMS (estadual): regra do cenário, com o benefício de AL e a vigência por data. */
     if (!t.beneficioAL) A('Sem o benefício de ICMS de Alagoas nesta data: ICMS pela alíquota sem benefício do cenário.');
-    if (!t.ipi) A('IPI zerado nesta data (LC 214/2025).');
-    if (!t.pisCofinsImp) A('PIS/COFINS extintos nesta data: vão com o CST de após 2026 do cenário, sem valor.');
+    if (!t.ipi && !itensD.some(x => x.tributos && valorTributo(x.tributos.ipi, 'devido') > 0)) A('IPI zerado nesta data (LC 214/2025).');
+    if (t.cbs.recolhe !== tNota.cbs.recolhe) A(`A DUIMP é de ${W.dataBR(dataReg)}, antes do início da CBS: os tributos da nota são os que foram pagos nela. Confirmar com o contador o destaque de IBS/CBS.`);
+    if (!t.pisCofinsImp) A('PIS/COFINS extintos nesta data: vão com o CST de extinto do cenário, sem valor.');
     if (t.icmsFator < 1) A(`ICMS na transição: ${Math.round(t.icmsFator * 100)}% da alíquota (EC 132/2023). Revisar o cenário.`);
     const q = o ? W.cotacaoDaOp(db, o) : null;
     const aliqIcms = t.beneficioAL ? (temNum(cen.icms_aliquota) ? num(cen.icms_aliquota) : temNum(ex.icmsAliquota) ? num(ex.icmsAliquota) : (q && q.fields && temNum(q.fields.icmsEnt) ? num(q.fields.icmsEnt) : null))
@@ -465,7 +469,7 @@
     if (!/^\d{4}$/.test(txt(cen.cfop_exterior))) P('cfop', 'CFOP de importação do cenário A não definido: o contador define em Cenários fiscais.');
     if (!txt(cen.pis_cst) || !txt(cen.cofins_cst)) P('pis_situacao_tributaria', 'CST de PIS/COFINS do cenário A.');
     const comIbsCbs = !!(txt(cen.ibs_cbs_cst) && txt(cen.ibs_cbs_classificacao));
-    if (!comIbsCbs) { if (t.cbs.recolhe) P('ibs_cbs', 'Grupo IBS/CBS obrigatório nesta data: o contador define o CST e o cClassTrib no cenário.'); else A('Grupo IBS/CBS não informado (2026: informativo).'); }
+    if (!comIbsCbs) { if (t.cbs.recolhe) P('ibs_cbs', 'Grupo IBS/CBS obrigatório nesta data: o contador define o CST e o cClassTrib no cenário.'); else A('Grupo IBS/CBS não informado (até 28/02/2027: informativo).'); }
     A(cen.a_icms_modo === 'calculado' ? 'Confira a base e o valor do ICMS de importação com a guia recolhida pelo despachante (a DUIMP não traz o ICMS).' : 'ICMS da entrada zerado (CST 51), como no Maino: o ICMS do benefício de AL entra no custo, fora da nota.');
 
     /* Itens: um item da NF-e por item da DUIMP, tributos federais exatamente como lá. */
@@ -502,7 +506,7 @@
       const freteI = freteNoItem ? freteAuto[i] : 0;
       const seguroI = cen.a_vprod === 'mercadoria' ? seguroAuto[i] : 0;
       if (freteI) x.valor_frete = freteI; if (seguroI) x.valor_seguro = seguroI;
-      const II = valorTributo(tr.ii, campoT), IPI = t.ipi ? valorTributo(tr.ipi, campoT) : 0;
+      const II = valorTributo(tr.ii, campoT), IPI = valorTributo(tr.ipi, campoT);
       const PIS = t.pisCofinsImp ? valorTributo(tr.pis, campoT) : 0, COF = t.pisCofinsImp ? valorTributo(tr.cofins, campoT) : 0;
       Object.assign(x, { ii_base_calculo: r2(tr.ii ? tr.ii.base : V), ii_valor: II, ii_despesas_aduaneiras: r2(sisc + afrmm + outrasAd), ii_valor_iof: 0 });
       if (txt(cen.ipi_cst)) { x.ipi_situacao_tributaria = txt(cen.ipi_cst); x.ipi_codigo_enquadramento_legal = txt(cen.ipi_enquadramento) || '999'; }
@@ -531,9 +535,10 @@
       if (comIbsCbs) {
         // Base: a que a DUIMP traz; sem ela, aduaneiro + II + Siscomex + AFRMM (LC 214/2025, art. 69 — conferir com a NF 88).
         const baseIbs = r2((tr.cbs && tr.cbs.base) || (tr.ibsUf && tr.ibsUf.base) || (r2(d.valorAduaneiroBRL) + II + sisc + afrmm + outrasAd));
-        const cbsV = tr.cbs ? valorTributo(tr.cbs, campoT) : r2(baseIbs * t.cbs.aliq / 100), ibsV = tr.ibsUf ? valorTributo(tr.ibsUf, campoT) : r2(baseIbs * t.ibs.aliq / 100);
+        const cbsV = tr.cbs ? valorTributo(tr.cbs, campoT) : r2(baseIbs * t.cbs.aliq / 100), duI = tr.ibsUf || tr.ibsMun;
+        const ibsU = duI ? valorTributo(tr.ibsUf, campoT) : r2(baseIbs * t.ibs.uf / 100), ibsM = duI ? valorTributo(tr.ibsMun, campoT) : r2(baseIbs * t.ibs.mun / 100), ibsV = r2(ibsU + ibsM);
         Object.assign(x, { ibs_cbs_situacao_tributaria: txt(cen.ibs_cbs_cst), ibs_cbs_classificacao_tributaria: txt(cen.ibs_cbs_classificacao), ibs_cbs_base_calculo: baseIbs,
-          ibs_uf_aliquota: tr.ibsUf ? +tr.ibsUf.aliquota || 0 : t.ibs.aliq, ibs_uf_valor: ibsV, ibs_mun_aliquota: 0, ibs_mun_valor: 0, ibs_valor_total: ibsV, cbs_aliquota: tr.cbs ? +tr.cbs.aliquota || 0 : t.cbs.aliq, cbs_valor: cbsV });
+          ibs_uf_aliquota: duI ? +(tr.ibsUf || {}).aliquota || 0 : t.ibs.uf, ibs_uf_valor: ibsU, ibs_mun_aliquota: duI ? +(tr.ibsMun || {}).aliquota || 0 : t.ibs.mun, ibs_mun_valor: ibsM, ibs_valor_total: ibsV, cbs_aliquota: tr.cbs ? +tr.cbs.aliquota || 0 : t.cbs.aliq, cbs_valor: cbsV });
         tot.cbs = r2(tot.cbs + cbsV); tot.ibs = r2(tot.ibs + ibsV);
       }
       const infItem = [descLonga.length > 120 ? descLonga.slice(120) : '', varias && d.op ? `Operação ${d.op}` : ''].filter(Boolean).join(' · ');
@@ -550,7 +555,7 @@
     /* A soma da nota tem de bater com o total da DUIMP (tolerância de R$ 0,01 por tributo). */
     const totD = g.totais || {};
     [['ii', 'II'], ['ipi', 'IPI'], ['pis', 'PIS'], ['cofins', 'COFINS']].forEach(([k, l]) => {
-      if (!totD[k] || (k !== 'ii' && !t.pisCofinsImp && (k === 'pis' || k === 'cofins')) || (k === 'ipi' && !t.ipi)) return;
+      if (!totD[k] || (k !== 'ii' && !t.pisCofinsImp && (k === 'pis' || k === 'cofins'))) return;
       const esperado = valorTributo(totD[k], campoT);
       if (Math.abs(esperado - tot[k]) > 0.01) P('total.' + k, `${l} da nota (R$ ${tot[k].toFixed(2)}) difere do total da DUIMP (R$ ${esperado.toFixed(2)}).`);
     });
@@ -717,10 +722,10 @@
     /* ---- Tributos na data ---- */
     if (cen.k === 'D') { if (!t.beneficioAL) A('Sem o benefício de ICMS de Alagoas nesta data: ICMS pela alíquota sem benefício do cenário.'); }
     if (!t.ipi) A('IPI zerado nesta data (LC 214/2025).');
-    if (!t.pisCofinsImp) A('PIS/COFINS extintos nesta data: vão com o CST de após 2026 do cenário, sem valor.');
+    if (!t.pisCofinsImp) A('PIS/COFINS extintos nesta data: vão com o CST de extinto do cenário, sem valor.');
     if (t.icmsFator < 1) A(`ICMS na transição: ${Math.round(t.icmsFator * 100)}% da alíquota (EC 132/2023). Revisar o cenário.`);
     const comIbsCbs = !!(txt(cen.ibs_cbs_cst) && txt(cen.ibs_cbs_classificacao));
-    if (!comIbsCbs) { if (t.cbs.recolhe) P('ibs_cbs', 'Grupo IBS/CBS obrigatório nesta data: o contador define o CST e o cClassTrib no cenário.'); else A('Grupo IBS/CBS não informado (2026: informativo). O contador define o CST e o cClassTrib no cenário quando for exigido.'); }
+    if (!comIbsCbs) { if (t.cbs.recolhe) P('ibs_cbs', 'Grupo IBS/CBS obrigatório nesta data: o contador define o CST e o cClassTrib no cenário.'); else A('Grupo IBS/CBS não informado (até 28/02/2027: informativo). O contador define o CST e o cClassTrib no cenário quando for exigido.'); }
 
     /* ---- Alíquotas de ICMS ---- */
     let aliqIcms = null;
@@ -794,7 +799,7 @@
         } else P(`items[${n}].documentos_importacao`, `Item ${n}: CFOP de importação (${cfop}) precisa dos dados da DI. Escolha como nota original a NF de entrada de importação autorizada no sistema.`);
       }
 
-      /* PIS/COFINS: monofásico (CST 04), extinto (após 2026) ou pelo cenário. */
+      /* PIS/COFINS: monofásico (CST 04), extinto (a partir de 01/03/2027) ou pelo cenário. */
       const mono = cen.aplica_monofasico && it.mono;
       const pisCst = mono ? txt(cen.pis_cst_monofasico) || '04' : !t.pisCofinsImp ? txt(cen.pis_cst_extinto) || '08' : txt(cen.pis_cst);
       const cofCst = mono ? txt(cen.pis_cst_monofasico) || '04' : !t.pisCofinsImp ? txt(cen.pis_cst_extinto) || '08' : txt(cen.cofins_cst);
@@ -806,9 +811,9 @@
 
       if (comIbsCbs) {
         // Base do IBS/CBS na saída (NF 96): valor − ICMS − PIS − COFINS.
-        const bIC = r2(V - ICMS - PIS - COF), cbs = r2(bIC * t.cbs.aliq / 100), ibs = r2(bIC * t.ibs.aliq / 100);
+        const bIC = r2(V - ICMS - PIS - COF), cbs = r2(bIC * t.cbs.aliq / 100), ibsU = r2(bIC * t.ibs.uf / 100), ibsM = r2(bIC * t.ibs.mun / 100), ibs = r2(ibsU + ibsM);
         Object.assign(x, { ibs_cbs_situacao_tributaria: txt(cen.ibs_cbs_cst), ibs_cbs_classificacao_tributaria: txt(cen.ibs_cbs_classificacao), ibs_cbs_base_calculo: bIC,
-          ibs_uf_aliquota: t.ibs.aliq, ibs_uf_valor: ibs, ibs_mun_aliquota: 0, ibs_mun_valor: 0, ibs_valor_total: ibs, cbs_aliquota: t.cbs.aliq, cbs_valor: cbs });
+          ibs_uf_aliquota: t.ibs.uf, ibs_uf_valor: ibsU, ibs_mun_aliquota: t.ibs.mun, ibs_mun_valor: ibsM, ibs_valor_total: ibs, cbs_aliquota: t.cbs.aliq, cbs_valor: cbs });
         tot.cbs = r2(tot.cbs + cbs); tot.ibs = r2(tot.ibs + ibs);
       }
 
@@ -933,6 +938,20 @@
       ibs_valor_total: r2(s('ibs_uf_valor') + s('ibs_mun_valor')), cbs_valor_total: s('cbs_valor') });
     return t;
   }
+  /**
+   * A nota sai com a data do envio. Remonta com a regra de hoje e diz quais tributos ficaram diferentes
+   * (virada de regime entre a montagem e o envio, ou regra corrigida depois). Lista vazia: pode enviar.
+   */
+  function tributosDesatualizados(db, nota, hoje) {
+    if (!nota || !nota.entrada || !nota.payload) return [];
+    const m = montarNFe(db, Object.assign({}, nota.entrada, { ambiente: nota.ambiente, dataEmissao: hoje || W.soData(W.hojeISO()) }));
+    const A = (nota.payload.items || []), B = (m.payload && m.payload.items) || [], dif = new Set();
+    if (A.length !== B.length) return [];   // itens mudaram por outro motivo: não é assunto desta trava
+    [['PIS', 'pis_situacao_tributaria', 'pis_valor'], ['COFINS', 'cofins_situacao_tributaria', 'cofins_valor'], ['IPI', 'ipi_situacao_tributaria', 'ipi_valor'], ['ICMS', 'icms_situacao_tributaria', 'icms_aliquota'],
+      ['CBS', 'ibs_cbs_situacao_tributaria', 'cbs_aliquota'], ['IBS', 'ibs_uf_aliquota', 'ibs_mun_aliquota']].forEach(([l, c, v]) => A.forEach((x, i) => {
+      if (String(x[c] == null ? '' : x[c]) !== String(B[i][c] == null ? '' : B[i][c]) || Math.abs(num(x[v]) - num(B[i][v])) > 0.011) dif.add(l); }));
+    return [...dif];
+  }
   /** Payload na hora de enviar: data de emissão de agora (fuso de São Paulo) e totais do cabeçalho. */
   function paraEnvio(payload, agora) {
     const d = new Date(agora || Date.now()), sp = new Date(d.getTime() - 3 * 3600 * 1000);
@@ -942,5 +961,5 @@
 
   return { montarEntradaDuimp, conferirDuimpCotacao, dataDesembaracoDaOp, PAISES_BACEN, paisBacen,
     CENARIOS_PADRAO, CAMPOS_CENARIO, cenarios, cenarioDe, CONFIG_PADRAO, configNFe, empresaDados, FORMA_INTERMEDIO, formaIntermedio, STATUS_NFE, HOMOLOGACAO_NOME,
-    clienteDaOp, notaEntradaDaOp, custosEntrada, entradaDaVenda, custoDoItem, destDoPayload, aliquotasItem, sugerirEntrada, montarNFe, refNFe, proximaRef, podeAcao, aplicarRetornoFocus, mensagemFocus, paraEnvio, totaisCabecalho, r2 };
+    clienteDaOp, notaEntradaDaOp, custosEntrada, entradaDaVenda, custoDoItem, destDoPayload, aliquotasItem, sugerirEntrada, montarNFe, refNFe, proximaRef, podeAcao, aplicarRetornoFocus, mensagemFocus, paraEnvio, tributosDesatualizados, totaisCabecalho, r2 };
 });
